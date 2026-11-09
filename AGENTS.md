@@ -10,6 +10,21 @@ OpenHarmony `appspawn` component (subsystem `startup`, part `appspawn`). The app
 
 Before editing, state in your reply: the task category, the `docs/` page(s) you opened, and any constraint you found there. If no doc matches, say so explicitly — do not guess.
 
+### In-repo knowledge base (`docs/knowledge/`)
+
+A six-part knowledge base generated from this repo's source lives under `docs/knowledge/` (Chinese). It documents current code reality (verified paths, symbols, and limits) and is kept separate from the `docs/` module KB above.
+
+| Question | Read first |
+|---|---|
+| Business positioning, boundaries, inputs/outputs | [docs/knowledge/business-context.md](docs/knowledge/business-context.md) |
+| Layering, spawn pipeline, design constraints | [docs/knowledge/architecture.md](docs/knowledge/architecture.md) |
+| Hard coding rules (single thread, TLV limits, SetUidGid order) | [docs/knowledge/coding-standards.md](docs/knowledge/coding-standards.md) |
+| Terms: prefork/apppool, cold run, TLV, STAGE, SPM, APL, DEC, unlock L1/L2/L3 ... | [docs/knowledge/glossary.md](docs/knowledge/glossary.md) |
+| Entities: spawn message (TLV), AppSpawningCtx, spawned-process record, apppool, sandbox config, client connection | [docs/knowledge/appspawn-Entity.md](docs/knowledge/appspawn-Entity.md) |
+| Mechanisms: TLV protocol, single-thread loop, fork/clone pipeline, prefork+cold run, hook engine, sandbox mount, property chain, SPM rebuild, unlock mount, death handling, 5-binary build | [docs/knowledge/appspawn-Technology.md](docs/knowledge/appspawn-Technology.md) |
+
+Suggested on-demand order: glossary (unclear term) → business-context (unclear scope) → architecture → the Entity/Technology chapter for the module you touch → coding-standards before writing code. Do not load all six files at once.
+
 Task-based routing:
 
 | Task | Read first |
