@@ -28,7 +28,7 @@ appspawn IPC 消息编码：头部 `AppSpawnMsg`（magic=0xEF201234、msgType、
 应用权限等级（`modules/spm/spm.h` `AplLevel`）：NORMAL/SYSTEM_BASIC/SYSTEM_CORE。随消息 TLV_DOMAIN_INFO（hapFlags+apl 字符串）传入，参与 selinux 域与 DEC 判定。
 
 ## DEC（Dynamic Enhance Control）
-内核路径访问策略设备 `/dev/dec`（ioctl base `'s'`）：按 tokenId+路径配置读写/拒绝对目录策略，支持 deny 继承（`DEC_MODE_DENY_INHERIT`）与只读策略。appspawn 沙箱挂载时按 permission 段的 `dec-paths/dec-readonly-paths` 下发（`modules/sandbox/sandbox_dec.c`，批量每 ioctl ≤8 条）；独立查询接口 `interfaces/innerkits/dec_util/include/dec_api.h`（`GetDecPathMap`/`GetIgnoreCaseDirs`）。**不是 fscrypt**（仓内无任何 fscrypt 调用）。
+内核路径访问策略设备 `/dev/dec`（ioctl base `'s'`）：按 tokenId+路径对目录配置读写/拒绝策略，支持 deny 继承（`DEC_MODE_DENY_INHERIT`）与只读策略。appspawn 沙箱挂载时按 permission 段的 `dec-paths/dec-readonly-paths` 下发（`modules/sandbox/sandbox_dec.c`，批量每 ioctl ≤8 条）；独立查询接口 `interfaces/innerkits/dec_util/include/dec_api.h`（`GetDecPathMap`/`GetIgnoreCaseDirs`）。**不是 fscrypt**（仓内无任何 fscrypt 调用）。
 
 ## 应用沙箱（appdata-sandbox）
 每个应用独立的 mount namespace + 挂载集合，根模板 `/mnt/sandbox/<currentUserId>/<PackageName>`（`modules/sandbox/normal/sandbox_def.h:80`）。配置 `appdata-sandbox.json` 顶层五段：`common`（app-base/app-resources/app-nocheck 子段）、`individual`（按包名）、`permission`（约 40 个 `ohos.permission.*` 键，按 gids/dec-paths 授权挂载）、`debug`、`create-only-on-demand`。占位符如 `<currentUserId>`、`<PackageName>`、`<variablePackageName>` 等十余种。区别于 init 的 system/chipset 沙箱（服务域收敛）。
@@ -36,11 +36,11 @@ appspawn IPC 消息编码：头部 `AppSpawnMsg`（magic=0xEF201234、msgType、
 ## isolated 进程（隔离进程）
 独立沙箱配置的应用形态：使用 `appdata-sandbox-isolated.json`（`APP_ISOLATED_JSON_CONFIG`，独立安装）。渲染进程（nweb）用 `__internal__.com.ohos.render`/`__internal__.com.ohos.gpu` 的 individual 段，根在 `/mnt/sandbox/com.ohos.render/`。
 
-## 解锁挂载（unlock mount，L1/L2/L3）
-锁屏态应用目录按需解挂/解锁的三级机制（`standard/appspawn_service.c:2561-2777`）：L1 复用 prefork 预留进程（TryLevel1PreforkUnlock）、L2 临时 fork（ForkAndDoUnlockMount）、L3 主进程串行（DoUnlockMountSerial），核心动作 STAGE_SERVER_LOCK（sandbox 模块的 UpdateDataGroupDirs/HandleUnlockMountForUser），超时 30 秒，完成上报 UNLOCK_MOUNT_ALL_DONE。
+## 解锁挂载（unlock mount，一级/二级/三级）
+锁屏态应用目录按需解挂/解锁的三级机制（`standard/appspawn_service.c:2561-2777`）：一级复用 prefork 预留进程（TryLevel1PreforkUnlock）、二级临时 fork（ForkAndDoUnlockMount）、三级主进程串行（DoUnlockMountSerial），核心动作 STAGE_SERVER_LOCK（sandbox 模块的 UpdateDataGroupDirs/HandleUnlockMountForUser），超时 30 秒，完成上报 UNLOCK_MOUNT_ALL_DONE。
 
 ## SpawnListenFd（进程退出监听）
-客户端（AMS）预先经 `AppSpawnReqMsgAddFd("SpawnListenFd", fd)` 传入管道 fd 的死亡通知机制：子进程退出时服务端向该 fd 写 JSON `{pid,uid,signal,bundleName}`（`WriteSignalInfoToFd`），替代轮询。对应消息 MSG_OBSERVE_PROCESS_SIGNAL_STATUS。
+客户端（AbilityManagerService）预先经 `AppSpawnReqMsgAddFd("SpawnListenFd", fd)` 传入管道 fd 的死亡通知机制：子进程退出时服务端向该 fd 写 JSON `{pid,uid,signal,bundleName}`（`WriteSignalInfoToFd`），替代轮询。对应消息 MSG_OBSERVE_PROCESS_SIGNAL_STATUS。
 
 ## kill reason（死亡原因上报）
 应用退出的内核侧记录：经 `/dev/sysload` ioctl SET_KILL_INFO 上报（`modules/common/appspawn_kill_reason.c`），配合 `SetKillReasonFromStatus`（REASON_SIGNAL_KILL/REASON_SIGNAL_EXIT）。
@@ -67,7 +67,7 @@ MSG_BEGET_CMD + `APP_FLAGS_BEGETCTL_BOOT`（0x400）：开发者模式下经 beg
 DF 内存优化形态：独立服务 `appspawndf`（`appspawndf.cfg`，socket `AppSpawndf`，LD_PRELOAD=libdfmalloc2.z.so），客户端按 DF 白名单分流（`AppSpawnClientSendMsgDfControl`，`interfaces/innerkits/client/appspawn_client.c:485-518`）。
 
 ## lockstatus（用户锁状态消息）
-MSG_LOCK_STATUS：storage_manager 等通知用户锁定/解锁（扩展信息 `<userId>:<0|1>`），服务端写参数 `startup.appspawn.lockstatus_<uid>` 并驱动解锁挂载三级流程（L1/L2/L3）。区别于 `startup.appspawn.graceful_stop.<uid>`（cgroup 优雅停止参数）。
+MSG_LOCK_STATUS：storage_manager 等通知用户锁定/解锁（扩展信息 `<userId>:<0|1>`），服务端写参数 `startup.appspawn.lockstatus_<uid>` 并驱动解锁挂载三级流程（一级/二级/三级）。区别于 `startup.appspawn.graceful_stop.<uid>`（cgroup 优雅停止参数）。
 
 ## lite 版（小型系统 appspawn）
 `lite/` 路径：samgr_lite 服务（服务名 "appspawn"，SYSEX_SERVICE_INIT）、JSON 消息（bundleName 7-127 字节/identityID 1-24 字节/capability ≤10）、直接 fork + SetUidGid/SetCapabilities，入口 `AbilityMain(identityID)`；无 TLV/hook 引擎/沙箱/SPM/prefork。主循环 `while(1) pause()` + sigaction SIGCHLD 回收。

@@ -7,7 +7,7 @@
 
 ## IPC 与消息
 
-- **禁止**修改 IPC 事务处理逻辑（`standard/appspawn_service.c` / `appspawn_msgmgr.c` / `appspawn_appmgr.c`）时不做协议兼容检查：TLV 布局（`modules/module_engine/include/appspawn_msg.h`，`#pragma pack(4)`）、`APPSPAWN_MSG_MAGIC=0xEF201234`、消息类型枚举（`interfaces/innerkits/include/appspawn.h:115-133`）是跨进程/跨版本线上格式，AMS 与本仓可能不同版本混布。
+- **禁止**修改 IPC 事务处理逻辑（`standard/appspawn_service.c` / `appspawn_msgmgr.c` / `appspawn_appmgr.c`）时不做协议兼容检查：TLV 布局（`modules/module_engine/include/appspawn_msg.h`，`#pragma pack(4)`）、`APPSPAWN_MSG_MAGIC=0xEF201234`、消息类型枚举（`interfaces/innerkits/include/appspawn.h:115-133`）是跨进程/跨版本线上格式，AbilityManagerService 与本仓可能不同版本混布。
 - **禁止**绕过连接白名单或放宽 ucred 校验：`OnConnectionUserCheck` 只放行 uid {0, 3350, 5523, 1090} 与开发者模式 shell(2000)；shell 连接只允许 MSG_DEVICE_DEBUG（`MsgDevicedebugCheck`）。appspawn 以 root 运行，任何白名单扩张都是提权面。
 - **禁止**构造消息时不做上限检查：单 TLV 块 ≤`MAX_MSG_BLOCK_LEN=4KB`、整消息 ≤`MAX_MSG_TOTAL_LENGTH=64KB`、扩展信息 ≤`EXTRAINFO_TOTAL_LENGTH_MAX=32KB`、TLV 数 ≤`MAX_TLV_COUNT=128`；`bundleName` 不得含 `\` 或 `/`（`CheckAppSpawnMsg`，`standard/appspawn_msgmgr.c:185-214`）。
 
@@ -32,7 +32,7 @@
 - **禁止**直接调用 `printf`/`HiLog` 原生接口，采用 `APPSPAWN_LOGI/LOGE/LOGV/LOGW/LOGF` 与 `APPSPAWN_CHECK(cond, recovery, fmt, ...)`（`util/include/appspawn_utils.h`）；格式串必须带 `%{public}s`/`%{public}d` 隐私标记，裸 `%s` 会被 CI 拦截。`APPSPAWN_CHECK` 第二参数是恢复动作，不得留空导致错误后继续执行。
 - **禁止**自造裸错误码数字，采用 `DECLARE_APPSPAWN_ERRORCODE(module, submodule, error)` 打包（`util/include/appspawn_error.h`：子系统 39 左移 21 位 + 模块 4bit 左移 16 位 + 子模块 4bit 左移 12 位 + 错误 12bit）；HiSysEvent 错误码用 `ERR_APPSPAWN_BASE`/`ERR_INIT_BASE` 基址枚举。
 - **禁止**修改 `appspawn.gni` 中 `declare_args` 的仓内默认值：特性开关（25 个，如 `appspawn_support_prefork`、`appspawn_enable_spm`、`appspawn_custom_sandbox`）由产品配置层赋值。
-- 新文件必须带 Apache-2.0 Huawei 版权头（从现有文件拷贝）。
+- 新文件必须带 Apache-2.0 版权头（从现有文件拷贝）。
 
 ## 测试与验证
 

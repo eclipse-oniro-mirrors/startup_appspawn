@@ -33,7 +33,7 @@ appspawn 部件核心技术框架和机制的知识定义，涵盖价值认知�
 |---|---|
 | 系统限制 | 分片拼包超时 5 秒；fd 只随首块传递 |
 | 并发约束 | 每连接接收上下文单线程串行；请求-响应按 msgId 配对 |
-| 安全约束 | 协议布局（pack(4)）与 magic 是跨版本线上格式，修改需兼容检查（AMS 与本仓可能异版本）；bundleName 过滤 `\` 与 `/` 防路径注入 |
+| 安全约束 | 协议布局（pack(4)）与 magic 是跨版本线上格式，修改需兼容检查（AbilityManagerService 与本仓可能异版本）；bundleName 过滤 `\` 与 `/` 防路径注入 |
 
 ## 服务端单线程事件循环与连接管理
 
@@ -212,7 +212,7 @@ appspawn 部件核心技术框架和机制的知识定义，涵盖价值认知�
 | 子维度 | 内容 |
 |---|---|
 | 核心机制 | 主链 `SpawnSetProperties`（STAGE_CHILD_EXECUTE @ HOOK_PRIO_PROPERTY，`modules/common/appspawn_common.c:821-864`）固定顺序：`SpawnLoadSilk` → `umask(0002)` → `SetKeepCapabilities`（uid≠0 时 `prctl(PR_SET_KEEPCAPS,1)`，:148-164）→ `SetXpmConfig`（CODE_SIGNATURE_ENABLE：`/dev/xpm` + `InitXpmWithParam`（provision/sign/distribution/API target version/idType）；nweb 走 `SetNWebXpmConfig`（ioctl XPM_SET_JITFORT_ENABLE），:399-468）→ `SetProcessName`（prctl 短名 ≤15 + longProcName，:115-146）→ `SetSchedPriority`（appspawn/hybrid：SCHED_FIFO|SCHED_RESET_ON_FORK prio1 + `/dev/qos_sched_ctrl` QoS，:609-658）→ `SetUidGid`（:534-595：`setgroups(gidTable)` → `setresgid` → **`SetSeccompFilter`** → `setresuid`；校验 uid/gid ≥`MIN_VALID_APP_UID/GID=10000`；扩展 TLV "uid"（UserId）时 `SetUserId`；HAP_DEBUGGABLE+开发者模式 `prctl(PR_SET_DUMPABLE,1)`）→ `SetAppAgentId` → `SetFileDescriptors`（stdin/out/err → /dev/null，:660-691）→ `SetCapabilities`（capset 三集；GRAPHIC_PERMISSION_CHECK 下按 `g_permissionAttrMap` 权限映射（`ohos.permission.kernel.NET_RAW`→CAP_NET_RAW 等）；NoShareFs 时 `SetAmbientCapabilities`（CAP_DAC_OVERRIDE/CAP_FOWNER），:166-312）→ `SetSelinuxCon`（`modules/common/appspawn_adapter.cpp:135-159`，HapContext.HapDomainSetcontext；native 进程要求开发者模式）→（native）`InitSecCompClientEnhance`。前置 STAGE_CHILD_PRE_COLDBOOT 链（HOOK_PRIO_HIGHEST 顺序）：`SpawnInitSpawningEnv`（SetProcessName、`ClearEnvironment`（解阻塞 SIGCHLD/SIGTERM、关 forkCtx 读端）、`ResetParamSecurityLabel`、`SetAppAccessToken`（`SetSelfTokenID`；nweb/isolated 用 TokenIdKit.GetRenderTokenID）、`SpawnSetPreInstalledFlag`，:758-774）→ `SetFdEnv`（AppFd 的 fd 写环境变量 `APPSPAWN_FD_<name>`，:932-972）→ `SpawnSetAppEnv`（AppEnv 扩展 JSON → setenv + `InitAppCommonEnv` 设 USER=uid）→ `RecordStartTime` |
-| 关键流程 | 其他 STAGE_CHILD_EXECUTE 参与者：`SpawnEnableCache`（musl mallopt M_TCACHE_PERFORMANCE_MODE + `SetInternetPermission`）、`SetAppSandboxProperty`（沙箱）、`SpawnSetEncapsPermissions`（/dev/encaps ioctl 进程类型/权限/标志，magic 'E'）、`AsanSpawnInitSpawningEnv`（LD_PRELOAD/ASAN_OPTIONS 等）；STAGE_CHILD_POST_RELY：`SpawnComplete`（InitDebugParams dlopen libhidebug.so） |
+| 关键流程 | 其余 STAGE_CHILD_EXECUTE 参与者：`SpawnEnableCache`（libc mallopt M_TCACHE_PERFORMANCE_MODE + `SetInternetPermission`）、`SetAppSandboxProperty`（沙箱）、`SpawnSetEncapsPermissions`（/dev/encaps ioctl 进程类型/权限/标志，magic 'E'）、`AsanSpawnInitSpawningEnv`（LD_PRELOAD/ASAN_OPTIONS 等）；STAGE_CHILD_POST_RELY：`SpawnComplete`（InitDebugParams dlopen libhidebug.so） |
 
 ### 使用方式（Usage）
 | 子维度 | 内容 |
@@ -238,7 +238,7 @@ appspawn 部件核心技术框架和机制的知识定义，涵盖价值认知�
 ### 解决的问题（Problem）
 | 子维度 | 内容 |
 |---|---|
-| 业务痛点 | 客户端消息理论上可伪造 uid/tokenId（AMS 被攻破场景）；内核侧 tokenid/uid 引用计数需要与孵化/退出严格对称，否则计数泄漏导致 uid 永久占满 |
+| 业务痛点 | 客户端消息理论上可伪造 uid/tokenId（AbilityManagerService 被攻破场景）；内核侧 tokenid/uid 引用计数需要与孵化/退出严格对称，否则计数泄漏导致 uid 永久占满 |
 | 技术目标 | 以内核 SPM 数据为可信源重建权限 TLV，并保证"增加-递减"与孵化成败/应用退出完全配对 |
 
 ### 原理（Principles）
@@ -266,7 +266,7 @@ appspawn 部件核心技术框架和机制的知识定义，涵盖价值认知�
 | 并发约束 | 位图状态随上下文流转（AppSpawningCtx→AppSpawnedProcessInfo），单线程内闭环 |
 | 安全约束 | 安全错误（-3/-4）必须中止孵化；递减失败不得清位（会二次递减）；重建失败回退原消息时不得放宽校验 |
 
-## 解锁挂载三级机制（unlock mount L1/L2/L3）
+## 解锁挂载三级机制（unlock mount 一级/二级/三级）
 
 ### 解决的问题（Problem）
 | 子维度 | 内容 |
@@ -277,7 +277,7 @@ appspawn 部件核心技术框架和机制的知识定义，涵盖价值认知�
 ### 原理（Principles）
 | 子维度 | 内容 |
 |---|---|
-| 核心机制 | 输入 MSG_LOCK_STATUS（扩展信息 `<userId>:<0|1>`，userId 限 100~10736）：`ProcessAppSpawnLockStatusMsg`（`standard/appspawn_service.c:2352-2395`）设参数 `startup.appspawn.lockstatus_<uid>`；解锁走 `HandleUnlockEvent`（:2609-2651）分级：L1 `TryLevel1PreforkUnlock`（:2561-2607，复用 prefork 预留进程执行解锁 fork）、L2 `ForkAndDoUnlockMount`（:2680-2729，临时 fork 进程）、L3 `DoUnlockMountSerial`（:2731-2742，主进程串行兜底）。核心动作 `ProcessUnlockMessage`（:2744-2777）：临时提升 SCHED_FIFO → STAGE_SERVER_LOCK（sandbox 模块 `HandleUnlockMountForUser`、`UpdateDataGroupDirs`，配合 `sandbox_unlock_mount.cpp`）→ 恢复调度。超时 `UNLOCK_MOUNT_TIMEOUT_MS=30000`；完成上报 UNLOCK_MOUNT_ALL_DONE / 失败 UNLOCK_MOUNT_APP_FAIL（含 L1/L2 成败与 UNLOCK_MOUNT_REFORK 等关键事件） |
+| 核心机制 | 输入 MSG_LOCK_STATUS（扩展信息 `<userId>:<0|1>`，userId 限 100~10736）：`ProcessAppSpawnLockStatusMsg`（`standard/appspawn_service.c:2352-2395`）设参数 `startup.appspawn.lockstatus_<uid>`；解锁走 `HandleUnlockEvent`（:2609-2651）分级：一级 `TryLevel1PreforkUnlock`（:2561-2607，复用 prefork 预留进程执行解锁 fork）、二级 `ForkAndDoUnlockMount`（:2680-2729，临时 fork 进程）、三级 `DoUnlockMountSerial`（:2731-2742，主进程串行兜底）。核心动作 `ProcessUnlockMessage`（:2744-2777）：临时提升 SCHED_FIFO → STAGE_SERVER_LOCK（sandbox 模块 `HandleUnlockMountForUser`、`UpdateDataGroupDirs`，配合 `sandbox_unlock_mount.cpp`）→ 恢复调度。超时 `UNLOCK_MOUNT_TIMEOUT_MS=30000`；完成上报 UNLOCK_MOUNT_ALL_DONE / 失败 UNLOCK_MOUNT_APP_FAIL（含一级/二级成败与 UNLOCK_MOUNT_REFORK 等关键事件） |
 | 关键流程 | prefork 子进程侧解锁指令经 pipe MSG_LOCK_STATUS 分支 `HandlePreforkUnlockMsg` |
 
 ### 使用方式（Usage）
@@ -295,7 +295,7 @@ appspawn 部件核心技术框架和机制的知识定义，涵盖价值认知�
 ### 约束与限制（Constraints）
 | 子维度 | 内容 |
 |---|---|
-| 系统限制 | L1 依赖 prefork 可用；L3 会占用主循环（串行） |
+| 系统限制 | 一级依赖 prefork 可用；三级会占用主循环（串行） |
 | 并发约束 | 解锁期间孵化请求继续排队（单线程）；调度提升只在动作窗口内 |
 | 安全约束 | userId 范围校验防越权；解锁动作限定 STAGE_SERVER_LOCK hook 面 |
 
@@ -304,7 +304,7 @@ appspawn 部件核心技术框架和机制的知识定义，涵盖价值认知�
 ### 解决的问题（Problem）
 | 子维度 | 内容 |
 |---|---|
-| 业务痛点 | AMS 需要即时感知应用死亡（驱动 ability 生命周期）；稳定性分析需要死亡原因与孵化耗时数据 |
+| 业务痛点 | AbilityManagerService 需要即时感知应用死亡（驱动 ability 生命周期）；稳定性分析需要死亡原因与孵化耗时数据 |
 | 技术目标 | 死亡信号单点收敛（signalfd），原因经 JSON 管道与内核双通道上报，性能/失败数据持续统计 |
 
 ### 原理（Principles）

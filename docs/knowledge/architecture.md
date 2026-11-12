@@ -11,7 +11,7 @@
 | 多变体单源码 | appspawn/nwebspawn/nativespawn/cjappspawn/hybridspawn 共用同一组 `.c`，仅靠 define（NWEB_SPAWN/NATIVE_SPAWN/CJAPP_SPAWN/HYBRID_SPAWN）区分（`standard/BUILD.gn`）；运行期再经 `-mode` argv 选模板（`g_appSpawnStartArgTemplate`，`standard/appspawn_main.c:31-45`） | 消除五份孵化逻辑漂移；编译期裁剪 + 运行期模板两层复用 |
 | lite/standard 双路径分离 | 小型系统走 `lite/`（samgr_lite + JSON 消息、无 hook/沙箱/SPM），标准系统走 `standard/`；是两套代码路径而非 `#ifdef` | 两类系统内核与 IPC 能力差异过大 |
 | 模块导出面固定 | 模块可调用的引擎符号由 `modules/module_engine/stub/libappspawn.stub.json`（18 个符号）限定；可执行链接用 `libappspawn_stub_versionscript` | 模块与主程序的 ABI 契约显式化，防隐式依赖 |
-| 冷启动加速分三级 | prefork 预留进程（"apppool"）→ cold run（exec 自身）→ 普通路径；解锁挂载分 L1（复用 prefork）/L2（fork）/L3（主进程串行） | 应用启动耗时是核心体验指标（SPAWN_DURATION 阈值 200ms 上报） |
+| 冷启动加速分三级 | prefork 预留进程（"apppool"）→ cold run（exec 自身）→ 普通路径；解锁挂载分一级（复用 prefork）/二级（fork）/三级（主进程串行） | 应用启动耗时是核心体验指标（SPAWN_DURATION 阈值 200ms 上报） |
 | 安全内建 | 连接白名单（ucred）、UID 下限校验（`MIN_VALID_APP_UID=10000`）、seccomp/SELinux/caps 固定顺序、CFI+PAC 编译加固 | appspawn 持 root 且能任意 setuid，是最敏感的进程之一 |
 
 ### 逻辑架构
@@ -50,7 +50,7 @@ package "common/" {
   [appspawn_server.c\nAppSpawnChild/fork/clone\nAppSpawnContent 结构] as srvcommon
 }
 
-ams --> client
+appfwk --> client
 client --> svc : TLV over socket
 main --> svc
 svc --> msgmgr

@@ -85,8 +85,8 @@ appspawn 部件核心业务实体的完整知识定义，涵盖静态概念、�
 ### 上下文与场景
 | 子维度 | 内容 |
 |---|---|
-| 交互流程 | 添加：STAGE_SERVER_APP_ADD（cgroup 按 uid 归组）；查询：`GetSpawnedProcess(pid)`/`GetSpawnedProcessByName(name)`（devicedebug kill、dump）；移除：SIGCHLD → `HandleDiedPid`（`standard/appspawn_service.c:195-224`）→ `SetKillReasonFromStatus`（REASON_SIGNAL_KILL/EXIT）→ `WriteSignalInfoToFd`（JSON 通知 AMS）→ STAGE_SERVER_APP_DIED（hisysevent PROCESS_EXIT）→ STAGE_SERVER_APP_CLEANUP（SPM 减引用、kill reason 上报 /dev/sysload）→ `TerminateSpawnedProcess` |
-| 状态流转 | 存活（appQueue）→ 死亡（nweb：diedQueue 保留 ≤5 条；其他：直接释放）；孵化中连续 5 次（`MAX_CRASH_TIME`）崩溃触发 appspawn 自重启（`APPSPAWN_MAX_FAILURES_EXCEEDED`） |
+| 交互流程 | 添加：STAGE_SERVER_APP_ADD（cgroup 按 uid 归组）；查询：`GetSpawnedProcess(pid)`/`GetSpawnedProcessByName(name)`（devicedebug kill、dump）；移除：SIGCHLD → `HandleDiedPid`（`standard/appspawn_service.c:195-224`）→ `SetKillReasonFromStatus`（REASON_SIGNAL_KILL/EXIT）→ `WriteSignalInfoToFd`（JSON 通知 AbilityManagerService）→ STAGE_SERVER_APP_DIED（hisysevent PROCESS_EXIT）→ STAGE_SERVER_APP_CLEANUP（SPM 减引用、kill reason 上报 /dev/sysload）→ `TerminateSpawnedProcess` |
+| 状态流转 | 存活（appQueue）→ 死亡（nweb：diedQueue 保留 ≤5 条；其余：直接释放）；孵化中连续 5 次（`MAX_CRASH_TIME`）崩溃触发 appspawn 自重启（`APPSPAWN_MAX_FAILURES_EXCEEDED`） |
 
 ### 规格与约束
 | 子维度 | 内容 |
@@ -98,7 +98,7 @@ appspawn 部件核心业务实体的完整知识定义，涵盖静态概念、�
 | 子维度 | 内容 |
 |---|---|
 | 上层依赖 | `AppSpawnMgr` 的 appQueue/diedQueue |
-| 下游影响 | SpawnListenFd 通知（AMS）；hisysevent；cgroup 目录清理（ProcessMgrRemoveApp） |
+| 下游影响 | SpawnListenFd 通知（AbilityManagerService）；hisysevent；cgroup 目录清理（ProcessMgrRemoveApp） |
 | 平级关联 | `AppSpawningCtx`（前身）；`AppDacInfo`/tokenId（SPM 清理入参） |
 
 ### 代码与符号
@@ -115,12 +115,12 @@ appspawn 部件核心业务实体的完整知识定义，涵盖静态概念、�
 | 实体名称 | 预留进程（prefork 预创建子进程，进程名 "apppool"） |
 | 实体定义 | 服务端预先 fork、阻塞等待指令的空白子进程；孵化请求到达时它 fork 出真正的应用进程，从而把 fork 成本移出关键路径 |
 | 核心特征 | 进程名 `prctl(PR_SET_NAME,"apppool")`（宏 `PREFORK_PROCESS "apppool"`，`standard/appspawn_service.c:56`）；持有 parentToChildFd/childToParentFd 双管道（`ForkAndRegisterFds` :1141-1194，注册进 `spawningFdsQueue`）；等待消息 `AppSpawnPipeMsg`（preforkMsg{id,flags,msgLen} / unlockMsg{uid}） |
-| 类型/分类 | 单保留（一个 appspawn 主进程同时只保留一个），非进程池；prefork 解锁复用（L1）为第二用途 |
+| 类型/分类 | 单保留（一个 appspawn 主进程同时只保留一个），非进程池；prefork 解锁复用（一级）为第二用途 |
 
 ### 上下文与场景
 | 子维度 | 内容 |
 |---|---|
-| 交互流程 | 创建：`AppSpawnProcessMsgForPrefork`（:1435-1472）→ `PreparePreforkMsg`（mmap `GetMapMem(clientId,"prefork",...)` + `WritePreforkMsg`）→ 子进程 `PreforkChildLoop`（:1214-1252）：清继承 fd → 设名 "apppool" → 阻塞读 pipe → 分发 MSG_APP_SPAWN（`HandlePreforkForkMsg` :1084-1125：恢复 client、取回 childToParentFd、从 mmap 读消息、`ProcessExit(AppSpawnChild(...))`——该 prefork 子进程 pid 即应用 pid）或 MSG_LOCK_STATUS（`HandlePreforkUnlockMsg`，L1 解锁）；补建：每次消费后 `ProcessPreFork`（:1269-1281）重建下一个 |
+| 交互流程 | 创建：`AppSpawnProcessMsgForPrefork`（:1435-1472）→ `PreparePreforkMsg`（mmap `GetMapMem(clientId,"prefork",...)` + `WritePreforkMsg`）→ 子进程 `PreforkChildLoop`（:1214-1252）：清继承 fd → 设名 "apppool" → 阻塞读 pipe → 分发 MSG_APP_SPAWN（`HandlePreforkForkMsg` :1084-1125：恢复 client、取回 childToParentFd、从 mmap 读消息、`ProcessExit(AppSpawnChild(...))`——该 prefork 子进程 pid 即应用 pid）或 MSG_LOCK_STATUS（`HandlePreforkUnlockMsg`，一级解锁）；补建：每次消费后 `ProcessPreFork`（:1269-1281）重建下一个 |
 | 状态流转 | 创建 → 空闲等待（pipe 阻塞读）→ 收到孵化指令 → 自身成为应用父链一部分（fork 出应用）→ 退出；异常：`CleanupPreforkChild`（kill + 清 fd） |
 
 ### 规格与约束
@@ -133,7 +133,7 @@ appspawn 部件核心业务实体的完整知识定义，涵盖静态概念、�
 | 子维度 | 内容 |
 |---|---|
 | 上层依赖 | `AppSpawnMgr.spawningFdsQueue`；共享内存文件（`/data/service/el1/startup/appspawn/prefork_<clientId>`） |
-| 下游影响 | 应用进程（直接 fork 来源）；解锁挂载 L1（`TryLevel1PreforkUnlock`） |
+| 下游影响 | 应用进程（直接 fork 来源）；解锁挂载一级（`TryLevel1PreforkUnlock`） |
 | 平级关联 | cold run（互补的加速路径）；`AppSpawnContent.enablePerfork` 开关 |
 
 ### 代码与符号
@@ -184,7 +184,7 @@ appspawn 部件核心业务实体的完整知识定义，涵盖静态概念、�
 | 子维度 | 内容 |
 |---|---|
 | 实体名称 | 客户端连接（连接任务 + 客户端身份） |
-| 实体定义 | 一次 accepted 的 socket 连接及其身份上下文（uid 白名单判定结果、消息接收缓冲）；服务端视角每个 AMS 进程一条长连接复用 |
+| 实体定义 | 一次 accepted 的 socket 连接及其身份上下文（uid 白名单判定结果、消息接收缓冲）；服务端视角每个 AbilityManagerService 进程一条长连接复用 |
 | 核心特征 | 服务端：loopevent stream 任务 + `receiverCtx`（分片缓冲、`incompleteMsg`、5 秒拼包超时）；身份经 `getsockopt(SO_PEERCRED)` 获取；`AppSpawnClient{id, flags}`（`common/appspawn_server.h:66-69`）作为孵化请求的客户端标识（flags：APP_COLD_START 0x01、APP_ASAN_DETECTOR 0x02、APP_DEVELOPER_MODE 0x04、APP_JITFORT_MODE 0x08、APP_BEGETCTL_BOOT 0x400） |
 | 类型/分类 | 客户端类型 `AppSpawnClientType`（`interfaces/innerkits/client/appspawn_client.h:57-65`）：APPSPAWN/NWEBSPAWN/CJAPPSPAWN/NATIVESPAWN/HYBRIDSPAWN/APPSPAWNDF 六类实例（全局 `g_clientInstance[CLIENT_MAX]`） |
 

@@ -19,7 +19,7 @@ A six-part knowledge base generated from this repo's source lives under `docs/kn
 | Business positioning, boundaries, inputs/outputs | [docs/knowledge/business-context.md](docs/knowledge/business-context.md) |
 | Layering, spawn pipeline, design constraints | [docs/knowledge/architecture.md](docs/knowledge/architecture.md) |
 | Hard coding rules (single thread, TLV limits, SetUidGid order) | [docs/knowledge/coding-standards.md](docs/knowledge/coding-standards.md) |
-| Terms: prefork/apppool, cold run, TLV, STAGE, SPM, APL, DEC, unlock L1/L2/L3 ... | [docs/knowledge/glossary.md](docs/knowledge/glossary.md) |
+| Terms: prefork/apppool, cold run, TLV, STAGE, SPM, APL, DEC, unlock mount levels ... | [docs/knowledge/glossary.md](docs/knowledge/glossary.md) |
 | Entities: spawn message (TLV), AppSpawningCtx, spawned-process record, apppool, sandbox config, client connection | [docs/knowledge/appspawn-Entity.md](docs/knowledge/appspawn-Entity.md) |
 | Mechanisms: TLV protocol, single-thread loop, fork/clone pipeline, prefork+cold run, hook engine, sandbox mount, property chain, SPM rebuild, unlock mount, death handling, 5-binary build | [docs/knowledge/appspawn-Technology.md](docs/knowledge/appspawn-Technology.md) |
 
