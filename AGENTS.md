@@ -9,10 +9,14 @@ OpenHarmony `appspawn` component (subsystem `startup`, part `appspawn`). The app
 ## Knowledge routing
 
 Before editing, state in your reply: the task category, the `docs/` page(s) you opened, and any constraint you found there. If no doc matches, say so explicitly — do not guess.
+### In-repo knowledge bases (`docs/knowledge/` + `docs/api-knowledge/`)
 
-### In-repo knowledge base (`docs/knowledge/`)
-
-A six-part knowledge base generated from this repo's source lives under `docs/knowledge/` (Chinese). It documents current code reality (verified paths, symbols, and limits) and is kept separate from the `docs/` module KB above.
+Two generated knowledge bases live under `docs/` (Chinese). `docs/knowledge/`
+(implementation view) documents current code reality (verified paths, symbols,
+and limits) and is kept separate from the `docs/` module KB above.
+`docs/api-knowledge/` (consumer view, SDD-oriented) documents the outward API
+surface: inventory, per-API contracts (client protocol, HNP, DEC, hook
+engine), usage scenarios, and API-change rules.
 
 | Question | Read first |
 |---|---|
@@ -22,9 +26,18 @@ A six-part knowledge base generated from this repo's source lives under `docs/kn
 | Terms: prefork/apppool, cold run, TLV, STAGE, SPM, APL, DEC, unlock mount levels ... | [docs/knowledge/glossary.md](docs/knowledge/glossary.md) |
 | Entities: spawn message (TLV), AppSpawningCtx, spawned-process record, apppool, sandbox config, client connection | [docs/knowledge/appspawn-Entity.md](docs/knowledge/appspawn-Entity.md) |
 | Mechanisms: TLV protocol, single-thread loop, fork/clone pipeline, prefork+cold run, hook engine, sandbox mount, property chain, SPM rebuild, unlock mount, death handling, 5-binary build | [docs/knowledge/appspawn-Technology.md](docs/knowledge/appspawn-Technology.md) |
+| What APIs does appspawn expose? Per-surface consumers and stability? | [docs/api-knowledge/api-inventory.md](docs/api-knowledge/api-inventory.md) |
+| A specific API's signature, TLV limits, error codes, threading, permissions? | [docs/api-knowledge/appspawn-Api.md](docs/api-knowledge/appspawn-Api.md) |
+| Which APIs to combine for a requirement scenario (spawn request, module, HNP)? Usage skeletons? | [docs/api-knowledge/appspawn-Api-Usage.md](docs/api-knowledge/appspawn-Api-Usage.md) |
+| Rules for adding/modifying APIs (naming, error codes, versionscript, stub ABI, protocol compatibility)? | [docs/api-knowledge/api-conventions.md](docs/api-knowledge/api-conventions.md) |
 
-Suggested on-demand order: glossary (unclear term) → business-context (unclear scope) → architecture → the Entity/Technology chapter for the module you touch → coding-standards before writing code. Do not load all six files at once.
-
+Suggested on-demand order: glossary (unclear term) → business-context (unclear
+scope) → architecture → the Entity/Technology chapter for the module you touch
+→ coding-standards before writing code. For API-facing work (client protocol
+fields, exported symbols, IDL-like message types, hook API, kits), route
+through `docs/api-knowledge/` instead: inventory (what exists) → the relevant
+API group in `appspawn-Api.md` → `api-conventions.md` before writing the
+header change. Do not load all files at once.
 Task-based routing:
 
 | Task | Read first |
@@ -69,10 +82,11 @@ Vocabulary routing (when these terms appear in an issue/log/API/file, load the d
 
 | Task type | Open these first |
 |---|---|
-| Add a new `.so` module | an existing `modules/*/BUILD.gn`, `modules/module_engine/include/appspawn_hook.h`, `modules/module_engine/stub/libappspawn.stub.json` |
+| Add a new `.so` module | an existing `modules/*/BUILD.gn`, `modules/module_engine/include/appspawn_hook.h`, `modules/module_engine/stub/libappspawn.stub.json`; skeleton + pitfalls in `docs/api-knowledge/appspawn-Api-Usage.md` (module scenario) |
 | Change sandbox behavior | `modules/sandbox/sandbox.gni`, `appdata-sandbox*.json` (repo root), `docs/modules/module_sandbox.md` |
-| Add/change a hook stage or priority | `modules/module_engine/include/appspawn_hook.h` (`STAGE_*`, `HOOK_PRIO_*`) |
-| Add an exported engine API | `modules/module_engine/stub/libappspawn.stub.json` (source of truth) |
+| Add/change a hook stage or priority | `modules/module_engine/include/appspawn_hook.h` (`STAGE_*`, `HOOK_PRIO_*`); ABI-frozen — see `docs/api-knowledge/api-conventions.md` |
+| Add an exported engine API | `modules/module_engine/stub/libappspawn.stub.json` (source of truth); sync `docs/api-knowledge/api-inventory.md` + the engine group in `docs/api-knowledge/appspawn-Api.md` |
+| Change the spawn client protocol (TLV fields, msg types, exported symbols) | `interfaces/innerkits/include/appspawn.h`, `interfaces/innerkits/client/libappspawn_client.versionscript`; contract + limits in `docs/api-knowledge/appspawn-Api.md` (client group), rules in `docs/api-knowledge/api-conventions.md` |
 | Add an error code | `util/include/appspawn_error.h` |
 | Change build flags | `appspawn.gni` (`declare_args`), `bundle.json` |
 | Add a new binary variant | `standard/BUILD.gn` (define table), `standard/appspawn_main.c` (`g_appSpawnStartArgTemplate`) |
@@ -163,6 +177,10 @@ A task is not complete until the final reply contains all of:
 - For code changes: which test group(s) apply (`test:unittest`, `test:moduletest`, `test:fuzztest`, `test:autotest`) and their pass/fail status. For a sandbox / permission / IPC change, name the specific moduletest or fuzztest target you considered — do not just say "tests pass".
 - A short list of files touched, tagged with which "Constraints and boundaries" category they fall into (sandbox JSON / caps-UID-GID / IPC / hook-stage / stub API / build flag / other).
 - For sandbox JSON, IPC, hook-stage, or stub-API changes: an explicit note that the change has security or compatibility implications and needs owner review.
+- For changes that add/modify/remove an exported API, TLV protocol field, message
+  type, or hook/stub surface: sync `docs/api-knowledge/api-inventory.md` and the
+  matching group in `docs/api-knowledge/appspawn-Api.md` (change checklist in
+  `docs/api-knowledge/api-conventions.md`).
 
 If validation cannot be run (no device, or no OpenHarmony source root available):
 
