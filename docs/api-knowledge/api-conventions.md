@@ -28,7 +28,7 @@
 
 ## 兼容性与版本
 
-- **孵化协议（最强约束）**：TLV报文结构与AppSpawnMsgType/AppFlagsIndex/AppDacInfo是appspawn与AbilityManagerService间的跨进程跨版本契约（AGENTS红线：msgmgr/service的IPC事务变更须协议兼容检查）；msgType枚举只追加不删改重排。
+- **孵化协议（最严格约束）**：TLV报文结构与AppSpawnMsgType/AppFlagsIndex/AppDacInfo是appspawn与AbilityManagerService间的跨进程跨版本契约（AGENTS红线：msgmgr/service的IPC事务变更须协议兼容检查）；msgType枚举只追加不删改重排。
 - **导出清单**：appspawn_client以versionscript为界（发现既有死条目：AppSpawnReqMsgSetAppRenderCmd/AppSpawnReqMsgSetFlags在清单中但当前源无非测试实现——清理需走兼容评审并确认无外部链接方）。
 - **模块ABI**：STAGE_*与HOOK_PRIO_*常量值冻结（模块按值注册，AGENTS红线禁重排改名复用）；stub JSON变更需全模块重编译验证。
 - **五二进制共享源码**：`standard/BUILD.gn` 以编译期define（NWEB_SPAWN/NATIVE_SPAWN/CJAPP_SPAWN/HYBRID_SPAWN）产出5个二进制——修改共享代码须在全部define组合下正确（AGENTS不变量）。
@@ -39,7 +39,7 @@
 
 - 特性开关集中在 `appspawn.gni` declare_args（appspawn_support_nweb/cj/native/hybrid、appspawn_use_encaps、appspawn_custom_sandbox等18项）；默认值归产品配置管（AGENTS：勿在树内改默认值）。
 - HNP安装能力可被产品裁剪（HNP_API_ERRNO_HNP_INSTALL_DISABLED路径）；沙箱新实现由 `modules/sandbox/sandbox.gni` 的 appspawn_sandbox_new 切换normal/modern。
-- appspawn无对外NDK/NAPI面（d.ts无此部件API），新增应用侧能力须先走跨仓kit评审再回接本仓。
+- appspawn无对外C API/NAPI面（d.ts无此部件API），新增应用侧能力须先走跨仓kit评审再回接本仓。
 
 ## DFX要求
 

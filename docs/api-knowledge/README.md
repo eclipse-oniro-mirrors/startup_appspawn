@@ -16,7 +16,7 @@
 
 ## 领域速查（本模块特点）
 
-- appspawn 的跨进程契约是**本地socket上的TLV协议**（无IDL/SA、无NDK/NAPI面）：消息结构与 AppSpawnMsgType 是与 AbilityManagerService 之间的线上ABI。
+- appspawn 的跨进程契约是**本地socket上的TLV协议**（无IDL/SA、无C API/NAPI面）：消息结构与 AppSpawnMsgType 是与 AbilityManagerService 之间的线上ABI。
 - 两份导出真值：客户端 `interfaces/innerkits/client/libappspawn_client.versionscript`；模块引擎 `modules/module_engine/stub/libappspawn.stub.json`（STAGE_* / HOOK_PRIO_* 值为模块ABI，冻结）。
 - 一份源码产5个二进制（appspawn/nwebspawn/nativespawn/cjappspawn/hybridspawn），API行为须在全部编译期define组合下成立。
 

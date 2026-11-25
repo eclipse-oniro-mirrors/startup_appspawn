@@ -1,6 +1,6 @@
 # appspawn API清单
 
-本模块全部对外API面的盘点。appspawn 为应用进程孵化服务：共3类API面（A1/A7/A8）、8个API组——客户端socket协议与消息构建（核心）、HNP原生包管理、DEC配置查询、模块引擎hook扩展、两个CLI、配置声明格式。跨进程契约是本地socket上的TLV协议（无IDL/SA面，无NDK/NAPI面）。
+本模块全部对外API面的盘点。appspawn 为应用进程孵化服务：共3类API面（A1/A7/A8）、8个API组——客户端socket协议与消息构建（核心）、HNP原生包管理、DEC配置查询、模块引擎hook扩展、两个CLI、配置声明格式。跨进程契约是本地socket上的TLV协议（无IDL/SA面，无C API/NAPI面）。
 
 > 源码基线：`29e2770c1dc80f67835dde12b4aced065f71e7f0`（基线日期：2026-11-23）。
 > 每组的契约详情见 [API实体知识](appspawn-Api.md)；本页只回答"有什么、给谁用、多稳定"。
@@ -13,7 +13,7 @@
 | CLI / 工具（A7） | `service/hnp`（hnp、hnpcli）、`service/devicedebug` | 开发者/调试 | 命令语义稳定 | 见"各API面明细"第2节 |
 | 配置声明格式（A8） | `appspawn.cfg` 等服务cfg、`appdata-sandbox*.json`、预加载清单JSON | 配置编写者/沙箱策略维护方 | 沙箱JSON属安全边界 | 见"各API面明细"第3节 |
 
-说明：appspawn 无 A2 SA IPC面（无IDL、无sa_profile——跨进程契约是socket TLV协议，归入孵化客户端组）；无 A3 HDI、A4 NDK、A5 NAPI、A6 DDK 面，已裁剪。
+说明：appspawn 无 A2 SA IPC面（无IDL、无sa_profile——跨进程契约是socket TLV协议，归入孵化客户端组）；无 A3 HDI、A4 C API、A5 NAPI、A6 DDK 面，已裁剪。
 
 ## 各API面明细
 
