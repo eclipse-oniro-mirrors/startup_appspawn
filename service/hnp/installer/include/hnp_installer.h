@@ -49,6 +49,9 @@ extern "C" {
 // 0x801309 侧载应用禁止安装公有hnp包
 #define HNP_ERRNO_INSTALLER_SIDELOAD_PUBLIC_FORBIDDEN      HNP_ERRNO_COMMON(HNP_MID_INSTALLER, 0x9)
 
+// 0x80130a 安装命令参数权限位图(opcode)错误
+#define HNP_ERRNO_INSTALLER_ARGV_PERMISSION_BITMAP_INVALID HNP_ERRNO_COMMON(HNP_MID_INSTALLER, 0xa)
+
 #define HNP_DEFAULT_INSTALL_ROOT_PATH APPSPAWN_BASE_DIR "/data/app/el1/bundle"
 #define HNP_SANDBOX_BASE_PATH "/data/service/hnp"
 
@@ -65,6 +68,9 @@ typedef struct HapInstallInfoStru {
     char *appIdentifier;
     int32_t sessionId;
     bool isSideloadApp;                       // 是否侧载应用
+    // 权限位图(opcode): word[i]承载全局bit[i*32, i*32+32), 映射由BMS与bss团队约定
+    uint32_t permissionBitmap[HNP_PERMISSION_BITMAP_WORD_NUM]; // 应用权限位图
+    uint32_t permissionBitmapLen;             // 权限位图有效word数, 0表示未携带
 } HapInstallInfo;
 
 /* hnp安装信息 */

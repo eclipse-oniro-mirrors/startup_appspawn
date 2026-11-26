@@ -41,6 +41,12 @@ typedef enum {
 #define FD_BUFFER_LEN (64)
 #define HNP_INFO_RET_FD_ENV "HNP_INFO_RET_FD_ENV"
 #define SESSIONID_BUFFER_LEN (32)
+// 应用权限位图(opcode)上限: 2048bit = 64个uint32_t word; argv透传时每word编码为
+// 8个hex字符, 故hex字符串上限为64*8=512字符(与hnp_base.h中HNP_PERMISSION_BITMAP_WORD_NUM一致)
+#define HNP_PERMISSION_BITMAP_WORD_NUM (64)
+#define HNP_PERMISSION_BITMAP_HEX_WORD_LEN (8)
+#define HNP_PERMISSION_BITMAP_STR_MAX_LEN \
+    (HNP_PERMISSION_BITMAP_WORD_NUM * HNP_PERMISSION_BITMAP_HEX_WORD_LEN)
 
 
 // 0x2001 参数非法
@@ -86,6 +92,12 @@ typedef struct HapInfo {
     int count;                                  // independentSignHnpPaths counts
     char **independentSignHnpPaths;             // independentSign Hnp Paths
     bool isSideloadApp;                         // whether the hap is sideloaded app
+    // 应用权限位图(opcode): word[i]承载全局bit[i*32, i*32+32), 字内bit j对应全局bit i*32+j
+    // (即word低位为小编号bit); bit编号与权限的映射由BMS与bss团队约定。
+    // 注意: 新增字段改变结构体尺寸, 调用方(如BMS installd)须与libhnpapi
+    // 联合重编并清零初始化
+    uint32_t permissionBitmap[HNP_PERMISSION_BITMAP_WORD_NUM];
+    uint32_t permissionBitmapLen;               // 有效word数(0~HNP_PERMISSION_BITMAP_WORD_NUM), 0表示未携带
 } HapInfo;
 
 typedef struct HnpResult {
@@ -96,7 +108,8 @@ typedef struct HnpResult {
  *
  * @param userId Indicates id of user.
  * @param hnpRootPath  Indicates the root path of hnp packages
- * @param hapInfo Indicates the information of HAP.
+ * @param hapInfo Indicates the information of HAP, including the app permission bitmap
+ *                 (permissionBitmap / permissionBitmapLen).
  * @param installOptions Indicates install options.
  *
  * @return 0:success;other means failure.

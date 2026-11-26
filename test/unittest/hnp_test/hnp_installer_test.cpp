@@ -312,6 +312,64 @@ HWTEST_F(HnpInstallerTest, Hnp_Install_001, TestSize.Level0)
 
         EXPECT_EQ(HnpCmdInstall(argc, argv), HNP_ERRNO_INSTALLER_ARGV_SESSIONID_INVALID);
     }
+    { // param permission bitmap is invalid: len is not multiple of word hex len
+        char arg3[] = "-u";
+        char arg4[] = "1231";
+        char arg11[] = "-x";
+        char arg12[] = "100";
+        char arg13[] = "-o";
+        char arg14[] = "1234567"; // len 7, not multiple of HNP_PERMISSION_BITMAP_HEX_WORD_LEN
+        char* argv[] = {arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12,
+            arg13, arg14};
+        int argc = sizeof(argv) / sizeof(argv[0]);
+
+        EXPECT_EQ(HnpCmdInstall(argc, argv), HNP_ERRNO_INSTALLER_ARGV_PERMISSION_BITMAP_INVALID);
+    }
+    { // param permission bitmap is invalid: contains non-hex char
+        char arg3[] = "-u";
+        char arg4[] = "1231";
+        char arg11[] = "-x";
+        char arg12[] = "100";
+        char arg13[] = "-o";
+        char arg14[] = "1234567g"; // 'g' is not hex char
+        char* argv[] = {arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12,
+            arg13, arg14};
+        int argc = sizeof(argv) / sizeof(argv[0]);
+
+        EXPECT_EQ(HnpCmdInstall(argc, argv), HNP_ERRNO_INSTALLER_ARGV_PERMISSION_BITMAP_INVALID);
+    }
+    { // param permission bitmap is invalid: len exceeds max
+        char arg3[] = "-u";
+        char arg4[] = "1231";
+        char arg11[] = "-x";
+        char arg12[] = "100";
+        char arg13[] = "-o";
+        // 65 words (HNP_PERMISSION_BITMAP_WORD_NUM + 1), hex len exceeds max
+        char arg14[HNP_PERMISSION_BITMAP_STR_MAX_LEN + HNP_PERMISSION_BITMAP_HEX_WORD_LEN + 1] = {0};
+        (void)memset(arg14, '1', sizeof(arg14) - 1);
+        char* argv[] = {arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12,
+            arg13, arg14};
+        int argc = sizeof(argv) / sizeof(argv[0]);
+
+        EXPECT_EQ(HnpCmdInstall(argc, argv), HNP_ERRNO_INSTALLER_ARGV_PERMISSION_BITMAP_INVALID);
+    }
+    { // ok: install succeed with valid permission bitmap
+        char arg3[] = "-u";
+        char arg4[] = "10000";
+        char arg11[] = "-x";
+        char arg12[] = "100";
+        char arg13[] = "-i";
+        char arg14[] = "./hnp_out";
+        char arg15[] = "-o";
+        char arg16[] = "00000001ffffffff"; // 2 words, valid hex
+        char* argv[] = {arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9, arg10, arg11, arg12,
+            arg13, arg14, arg15, arg16};
+        int argc = sizeof(argv) / sizeof(argv[0]);
+
+        EXPECT_EQ(HnpCmdInstall(argc, argv), 0);
+        EXPECT_EQ(access(HNP_BASE_PATH"/hnppublic/bin/out", F_OK), 0);
+        EXPECT_EQ(access(HNP_BASE_PATH"/hnp/sample/bin/out", F_OK), 0);
+    }
 
     HnpDeleteFolder(HNP_BASE_PATH);
     HnpPackWithBinDelete();
@@ -1064,6 +1122,12 @@ HWTEST_F(HnpInstallerTest, Hnp_Install_API_001, TestSize.Level0)
         { //param is invalid
             ret = NativeInstallHnp(NULL, "./hnp_out", &hapInfo, 1, 1);
             EXPECT_EQ(ret, HNP_API_ERRNO_PARAM_INVALID);
+        }
+        { //permission bitmap invalid: word count exceeds max
+            hapInfo.permissionBitmapLen = HNP_PERMISSION_BITMAP_WORD_NUM + 1;
+            ret = NativeInstallHnp("10000", "./hnp_out", &hapInfo, 1, 1);
+            EXPECT_EQ(ret, HNP_API_ERRNO_PARAM_INVALID);
+            hapInfo.permissionBitmapLen = 0;
         }
         { //ok
             EXPECT_EQ(sprintf_s(hapInfo.hapPath, sizeof(hapInfo.hapPath), "%s", "test") > 0, true);

@@ -16,6 +16,7 @@
 #include <unistd.h>
 #include <stdlib.h>
 #include <stdio.h>
+#include <inttypes.h>
 #include <sys/wait.h>
 
 #include "appspawn_utils.h"
@@ -158,14 +159,32 @@ int NativeInstallHnp(const char *userId, const char *hnpRootPath, const HapInfo 
         return HNP_API_ERRNO_PARAM_INVALID;
     }
 
+    // 权限位图(opcode): word数超限按非法参数处理;
+    // word数组编码为hex串(每word 8字符)用于argv透传
+    char bitmapStr[HNP_PERMISSION_BITMAP_STR_MAX_LEN + 1] = {0};
+    uint32_t bitmapWordLen = hapInfo->permissionBitmapLen;
+    if (bitmapWordLen > 0) {
+        HNPAPI_ERROR_CHECK(bitmapWordLen <= HNP_PERMISSION_BITMAP_WORD_NUM,
+            return HNP_API_ERRNO_PARAM_INVALID,
+            "\r\n [HNP API] permission bitmap len invalid %{public}u\r\n", bitmapWordLen);
+        for (uint32_t i = 0; i < bitmapWordLen; i++) {
+            int printed = snprintf_s(bitmapStr + i * HNP_PERMISSION_BITMAP_HEX_WORD_LEN,
+                sizeof(bitmapStr) - i * HNP_PERMISSION_BITMAP_HEX_WORD_LEN,
+                HNP_PERMISSION_BITMAP_HEX_WORD_LEN, "%08" PRIx32, hapInfo->permissionBitmap[i]);
+            HNPAPI_ERROR_CHECK(printed >= HNP_PERMISSION_BITMAP_HEX_WORD_LEN,
+                return HNP_API_ERRNO_PARAM_INVALID,
+                "\r\n [HNP API] permission bitmap encode failed, index %{public}u\r\n", i);
+        }
+    }
+
     if (!IsHnpInstallEnable()) {
         return HNP_API_ERRNO_HNP_INSTALL_DISABLED;
     }
 
     HNPAPI_LOG("\r\n [HNP API] native package install! userId=%{public}s, hap path=%{public}s, sys abi=%{public}s, "
         "hnp root path=%{public}s, package name=%{public}s, sessionId=%{public}d, install options=%{public}d, "
-        "isSideloadApp=%{public}d\r\n", userId, hapInfo->hapPath, hapInfo->abi, hnpRootPath, hapInfo->packageName,
-        sessionId, installOptions, hapInfo->isSideloadApp);
+        "isSideloadApp=%{public}d, permission bitmap words=%{public}u\r\n", userId, hapInfo->hapPath, hapInfo->abi,
+        hnpRootPath, hapInfo->packageName, sessionId, installOptions, hapInfo->isSideloadApp, bitmapWordLen);
 
     argv[index++] = "hnp";
     argv[index++] = "install";
@@ -192,6 +211,16 @@ int NativeInstallHnp(const char *userId, const char *hnpRootPath, const HapInfo 
         }
         argv[index++] = "-x";
         argv[index++] = sessionIdStr;
+    }
+
+    // 追加"-o"和权限位图(opcode)共2项, hex串(每word 8字符, 最长512字符),
+    // 指向本函数栈上缓冲区, exec前保持有效;
+    // 预留1个NULL终止槽, 保证index + 2 + 1 <= MAX_ARGV_NUM
+    if (bitmapWordLen > 0) {
+        HNPAPI_ERROR_CHECK(index < MAX_ARGV_NUM - 2, return HNP_API_ERRNO_TOO_MANY_PARAM,
+            "\r\n [HNP API] param count outof bound!\r\n");
+        argv[index++] = "-o";
+        argv[index++] = bitmapStr;
     }
 
     // 传递需要独立签名的hnp信息 相对路径 private/xx.hnp  public/xx.hnp
