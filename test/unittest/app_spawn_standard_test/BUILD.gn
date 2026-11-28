@@ -87,6 +87,7 @@ if (!defined(ohos_lite)) {
       "${appspawn_path}/standard/appspawn_kickdog.c",
       "${appspawn_path}/standard/appspawn_msgmgr.c",
       "${appspawn_path}/standard/appspawn_service.c",
+      "${appspawn_path}/standard/subspawn_manager.c",
       "${appspawn_path}/util/src/appspawn_utils.c",
       "${appspawn_path}/util/src/appspawndf_utils.cpp",
     ]
@@ -280,6 +281,7 @@ if (!defined(ohos_lite)) {
       "${appspawn_path}/standard/appspawn_kickdog.c",
       "${appspawn_path}/standard/appspawn_msgmgr.c",
       "${appspawn_path}/standard/appspawn_service.c",
+      "${appspawn_path}/standard/subspawn_manager.c",
       "${appspawn_path}/util/src/appspawn_utils.c",
       "${appspawn_path}/util/src/appspawndf_utils.cpp",
     ]
@@ -433,5 +435,7 @@ group("appspawn_standard_tests") {
     "app_spawn_kill_reason_test:AppSpawn_KillReason_Test",
     "app_spawn_appuid_test:AppSpawn_AppUid_Test",
     "app_spawn_oom_test:AppSpawn_Oom_Test",
+    "app_spawn_appenv_test:AppSpawn_Appenv_Test",
+    "app_spawn_raceguard_test:AppSpawn_RaceGuard_Test",
   ]
 }

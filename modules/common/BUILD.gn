@@ -72,6 +72,10 @@ ohos_shared_library("appspawn_common") {
     "netmanager_base:netsys_client",
   ]
 
+  if (appspawn_enable_spm) {
+    defines += [ "APPSPAWN_ENABLE_SPM" ]
+  }
+
   if (appspawn_hitrace_option == true) {
     defines += [ "APPSPAWN_HITRACE_OPTION" ]
     external_deps += [ "hitrace:libhitrace_option" ]
@@ -82,6 +86,7 @@ ohos_shared_library("appspawn_common") {
     external_deps += [
       "selinux:libselinux",
       "selinux_adapter:libhap_restorecon",
+      "selinux_adapter:librestorecon",
     ]
   }
   if (build_seccomp) {

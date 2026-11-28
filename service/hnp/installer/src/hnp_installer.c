@@ -502,7 +502,8 @@ static int HnpInstallForceCheck(HnpCfgInfo *hnpCfgInfo, HnpInstallInfo *hnpInfo)
             return HNP_ERRNO_INSTALLER_PATH_IS_EXIST;
         }
         if (hnpInfo->isPublic == false) {
-            if (HnpDeleteFolder(hnpInfo->hnpSoftwarePath) != 0) {
+            ret = HnpDeleteFolder(hnpInfo->hnpSoftwarePath);
+            if (ret != 0) {
                 return ret;
             }
         }

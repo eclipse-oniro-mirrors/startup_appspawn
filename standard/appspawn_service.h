@@ -60,6 +60,8 @@ typedef struct TagAppSpawnConnection {
     uint32_t connectionId;
     TaskHandle stream;
     AppSpawnMsgReceiverCtx receiverCtx;
+    uid_t peerUid;  // 由 SO_PEERCRED 获取，不使用消息中自报的 UID。
+    bool peerCredValid;
 } AppSpawnConnection;
 
 typedef struct TagAppSpawnStartArg {
@@ -77,13 +79,15 @@ typedef struct {
 
 AppSpawnContent *StartSpawnService(const AppSpawnStartArg *arg, uint32_t argvSize, int argc, char *const argv[]);
 void AppSpawnDestroyContent(AppSpawnContent *content);
-void CheckSingleThread(void);
+void CheckSingleThread(const char *serviceName);
 
 struct RenderIpcFds {
     int32_t ipcFd;
     int32_t sharedFd;
     int32_t crashFd;
 };
+
+int ReapSubspawnProcess(pid_t pid);
 
 #ifdef __cplusplus
 }

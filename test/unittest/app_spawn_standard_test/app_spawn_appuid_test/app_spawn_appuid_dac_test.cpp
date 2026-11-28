@@ -39,7 +39,7 @@ int SetAppUid(uint32_t appUid);
 int GetAppUid(uint32_t *appUid);
 int SetUserId(char *userIdStr);
 int KillReasonReportHook(const AppSpawnMgr *mgr, const AppSpawnedProcessInfo *appInfo);
-void SetKillReason(const AppSpawnMgr *mgr, pid_t pid, uid_t uid, int reason, int errorCause);
+void SetKillReason(const AppSpawnMgr *mgr, pid_t pid, uid_t appUid, int reason, int errorCause);
 int GetCgroupPath(const AppSpawnedProcessInfo *appInfo, char *buffer, uint32_t buffLen);
 void HandleDiedPid(pid_t pid, uid_t uid, int status);
 AppSpawnedProcess *InitSpawnedProcessInfo(AppSpawningCtx *property);
@@ -63,7 +63,7 @@ void ProcessMgrRemoveApp(const char *processName, int pid, int appUid, int statu
 namespace {
 
 /* constants: custom sandbox uid is 10x segment, appUid keeps 200xxxxx. */
-constexpr uint32_t CUSTOM_SANDBOX_UID = 100;          // userId-like 10x uid, below MIN_VALID_APP_UID
+constexpr uint32_t CUSTOM_SANDBOX_UID = 100;          // shared process UID (10x), below MIN_VALID_APP_UID
 constexpr uint32_t CUSTOM_SANDBOX_APPUID = 20010052;  // 200xxxxx
 constexpr uint32_t NORMAL_APP_UID = 20010029;
 
@@ -88,7 +88,7 @@ void ExpectSignalAppUid(int fd, uint32_t expectedAppUid)
     cJSON_Delete(json);
 }
 
-// Every identity check reads calls captured from the production SetUidGid path.
+// Every identity check reads calls captured from the production SetAppUidGid path.
 void ExpectPrimaryGid(uint32_t expectedGid)
 {
     ASSERT_EQ(AppUidMockSetresgidCallCount(), 1);
@@ -199,7 +199,7 @@ HWTEST_F(AppSpawnAppUidDacTest, AppUid_SetUidGid_CustomSandbox_001, TestSize.Lev
     ASSERT_NE(dacInfo, nullptr);
     dacInfo->gid = CUSTOM_SANDBOX_UID;
 
-    // enable the real custom sandbox condition so the userId-like 10x uid passes the range check
+    // enable the real custom sandbox condition so the shared process UID (10x) passes the range check
     SetNoShareFsEnable(true);
     AppUidMockReset();
     int ret = SetAppUidGid(mgr, property);
@@ -255,6 +255,119 @@ HWTEST_F(AppSpawnAppUidDacTest, AppUid_SetUidGid_NormalApp_001, TestSize.Level0)
 }
 
 /*
+ * @tc.name: SetAppUidGid_SubspawnIsolatedUid_001
+ * @tc.desc: Business FORK rejects UIDs outside the isolated segment before changing identity.
+ * @tc.type: SECU
+ */
+HWTEST_F(AppSpawnAppUidDacTest, SetAppUidGid_SubspawnIsolatedUid_001, TestSize.Level1)
+{
+    AppUidMgrPtr mgr(CreateAppSpawnMgr(MODE_FOR_SUB_SPAWN), DeleteAppSpawnMgr);
+    ASSERT_NE(mgr, nullptr);
+    const uint32_t invalidUids[] = {
+        10000, 100000, 109999, 120000, 199999, 200000, 309999, 320000,
+        20010029, 20109999, 20120000, UINT32_MAX,
+    };
+    for (uint32_t uid : invalidUids) {
+        SCOPED_TRACE(testing::Message() << "uid=" << uid);
+        AppUidPropertyPtr property(BuildAppUidProperty("com.test.subspawnuid", uid, NORMAL_APP_UID, false),
+            CleanupAppUidProperty);
+        ASSERT_NE(property, nullptr);
+        ExpectDacRejected(mgr.get(), property.get());
+    }
+}
+
+/*
+ * @tc.name: SetAppUidGid_SubspawnIsolatedUid_002
+ * @tc.desc: CREATE and business FORK accept isolated UID boundaries with matching parent user IDs.
+ * @tc.type: SECU
+ */
+HWTEST_F(AppSpawnAppUidDacTest, SetAppUidGid_SubspawnIsolatedUid_002, TestSize.Level1)
+{
+    AppUidMgrPtr mgr(CreateAppSpawnMgr(MODE_FOR_APP_SPAWN), DeleteAppSpawnMgr);
+    ASSERT_NE(mgr, nullptr);
+    struct UidIdentity {
+        uint32_t parentUid;
+        uint32_t childUid;
+    };
+    const UidIdentity identities[] = {
+        {10000, 110000}, {10000, 119999}, {210000, 310000},
+        {210000, 319999}, {20010029, 20110000}, {20010029, 20119999},
+    };
+    for (bool creatingInstance : {true, false}) {
+        mgr->content.mode = creatingInstance ? MODE_FOR_APP_SPAWN : MODE_FOR_SUB_SPAWN;
+        for (const auto &identity : identities) {
+            SCOPED_TRACE(testing::Message() << "create=" << creatingInstance << " parent=" << identity.parentUid
+                << " child=" << identity.childUid);
+            AppUidPropertyPtr property(BuildAppUidProperty("com.test.subspawnuid", identity.childUid,
+                NORMAL_APP_UID, false), CleanupAppUidProperty);
+            ASSERT_NE(property, nullptr);
+            property->message->msgHeader.msgType = creatingInstance ? MSG_SUBSPAWN_CREATE : MSG_APP_SPAWN;
+            AppUidMockReset();
+            AppUidMockSetCurrentUid(identity.parentUid);
+            EXPECT_EQ(SetAppUidGid(mgr.get(), property.get()), 0);
+            ASSERT_EQ(AppUidMockSetresuidCallCount(), 1);
+            AppUidSetresuidCall call = {};
+            ASSERT_EQ(AppUidMockGetSetresuidCall(0, &call), 0);
+            EXPECT_EQ(call.ruid, identity.childUid);
+            EXPECT_EQ(call.euid, identity.childUid);
+            EXPECT_EQ(call.suid, identity.childUid);
+        }
+    }
+}
+
+/*
+ * @tc.name: SetAppUidGid_SubspawnCreateUid_001
+ * @tc.desc: CREATE accepts valid DAC UIDs outside the isolated segment.
+ * @tc.type: SECU
+ */
+HWTEST_F(AppSpawnAppUidDacTest, SetAppUidGid_SubspawnCreateUid_001, TestSize.Level1)
+{
+    AppUidMgrPtr mgr(CreateAppSpawnMgr(MODE_FOR_APP_SPAWN), DeleteAppSpawnMgr);
+    ASSERT_NE(mgr, nullptr);
+    const uint32_t validUids[] = {10000, 100000, 109999, 120000, 20010029};
+    for (uint32_t uid : validUids) {
+        SCOPED_TRACE(testing::Message() << "uid=" << uid);
+        AppUidPropertyPtr property(BuildAppUidProperty("com.test.subspawncreateuid", uid, NORMAL_APP_UID, false),
+            CleanupAppUidProperty);
+        ASSERT_NE(property, nullptr);
+        property->message->msgHeader.msgType = MSG_SUBSPAWN_CREATE;
+        AppUidMockReset();
+        EXPECT_EQ(SetAppUidGid(mgr.get(), property.get()), 0);
+        ASSERT_EQ(AppUidMockSetresuidCallCount(), 1);
+        AppUidSetresuidCall call = {};
+        ASSERT_EQ(AppUidMockGetSetresuidCall(0, &call), 0);
+        EXPECT_EQ(call.ruid, uid);
+        EXPECT_EQ(call.euid, uid);
+        EXPECT_EQ(call.suid, uid);
+    }
+}
+
+/*
+ * @tc.name: SetAppUidGid_NonSubspawnUid_001
+ * @tc.desc: The five existing service modes keep accepting ordinary application UIDs.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppSpawnAppUidDacTest, SetAppUidGid_NonSubspawnUid_001, TestSize.Level1)
+{
+    AppUidMgrPtr mgr(CreateAppSpawnMgr(MODE_FOR_APP_SPAWN), DeleteAppSpawnMgr);
+    ASSERT_NE(mgr, nullptr);
+    const RunMode modes[] = {
+        MODE_FOR_APP_SPAWN, MODE_FOR_NWEB_SPAWN, MODE_FOR_NATIVE_SPAWN,
+        MODE_FOR_CJAPP_SPAWN, MODE_FOR_HYBRID_SPAWN,
+    };
+    for (RunMode mode : modes) {
+        SCOPED_TRACE(testing::Message() << "mode=" << mode);
+        mgr->content.mode = mode;
+        AppUidPropertyPtr property(BuildAppUidProperty("com.test.normaluid", NORMAL_APP_UID, NORMAL_APP_UID, false),
+            CleanupAppUidProperty);
+        ASSERT_NE(property, nullptr);
+        AppUidMockReset();
+        EXPECT_EQ(SetAppUidGid(mgr.get(), property.get()), 0);
+        ExpectAppliedIdentity(NORMAL_APP_UID, OHOS::AppUidTest::APPUID_TEST_DAC_GID, NORMAL_APP_UID);
+    }
+}
+
+/*
  * @tc.name: AppUid_SetUidGid_RootUid_001
  * @tc.desc: uid range rule - uid 0 is rejected even for a real custom sandbox
  *           app, so the custom-sandbox path can never spawn a root process.
@@ -285,10 +398,10 @@ HWTEST_F(AppSpawnAppUidDacTest, AppUid_SetUidGid_BothIoctlCoexist_001, TestSize.
     AppSpawnMgr *mgr = CreateAppSpawnMgr(MODE_FOR_APP_SPAWN);
     ASSERT_NE(mgr, nullptr);
     AppSpawningCtx *property = BuildAppUidProperty("com.test.coexist",
-        CUSTOM_SANDBOX_UID, CUSTOM_SANDBOX_APPUID, true, true);
+        101, CUSTOM_SANDBOX_APPUID, true, true);  // Distinguish the process UID from account 100.
     ASSERT_NE(property, nullptr);
 
-    // enable the real custom sandbox condition so the userId-like 10x uid passes the range check
+    // enable the real custom sandbox condition so the shared process UID (10x) passes the range check
     SetNoShareFsEnable(true);
     AppUidMockReset();
     int ret = SetAppUidGid(mgr, property);
@@ -298,7 +411,7 @@ HWTEST_F(AppSpawnAppUidDacTest, AppUid_SetUidGid_BothIoctlCoexist_001, TestSize.
     EXPECT_EQ(AppUidMockFindIoctlCall(AppUidMockEncodeIoctlCmd(1, APPUID_HM_SET_APPUID), &call), 1);
     EXPECT_EQ(call.value, CUSTOM_SANDBOX_APPUID);
     EXPECT_EQ(AppUidMockFindIoctlCall(AppUidMockEncodeIoctlCmd(1, APPUID_HM_SET_USERID), &call), 1);
-    EXPECT_EQ(call.value, CUSTOM_SANDBOX_UID);
+    EXPECT_EQ(call.value, 100u);  // Explicit userId from MSG_EXT_NAME_USERID.
 
     CleanupAppUidProperty(property);
     DeleteAppSpawnMgr(mgr);
@@ -907,7 +1020,7 @@ HWTEST_F(AppSpawnAppUidDacTest, AppUid_NormalizeDecodeStage_001, TestSize.Level1
 }
 
 
-// These fixtures exercise the caller-visible boundary through SetUidGid.
+// These fixtures exercise the caller-visible boundary through SetAppUidGid.
 constexpr uint32_t MIN_APP_UID = 10000;
 constexpr uint32_t MIN_APP_GID = 10000;
 

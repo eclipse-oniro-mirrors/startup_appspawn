@@ -23,6 +23,7 @@
 #include <string.h>
 #include <sys/signalfd.h>
 #include <sys/socket.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <sys/mman.h>
 #include <sys/syscall.h>
@@ -43,7 +44,9 @@
 #include "parameter.h"
 #include "appspawn_adapter.h"
 #include "appspawn_fd_manager.h"
+#include "subspawn_manager.h"
 #include "securec.h"
+#include "appspawn_error.h"
 #include "cJSON.h"
 #ifdef APPSPAWN_HISYSEVENT
 #include "hisysevent_adapter.h"
@@ -51,10 +54,16 @@
 #define PARAM_BUFFER_SIZE 10
 #define PATH_SIZE 256
 #define FD_PATH_SIZE 128
+#define THREAD_LIST_BUFFER_SIZE 512
 #define UNLOCK_MOUNT_TIMEOUT_MS 30000  // 30s timeout for unlock mount
+#define SUBSPAWN_SHUTDOWN_WAIT_COUNT 100
+#define SUBSPAWN_SHUTDOWN_WAIT_US 10000
 
 #define PREFORK_PROCESS "apppool"
 #define APPSPAWN_MSG_USER_CHECK_COUNT 4
+#define SUBSPAWN_MSG_USER_CHECK_COUNT 2
+#define APPSPAWN_ROOT_UID 0
+#define APPSPAWN_FOUNDATION_UID 5523
 #define USER_ID_MIN_VALUE 100
 #define USER_ID_MAX_VALUE 10736
 #define LOCK_STATUS_PARAM_SIZE 64
@@ -72,12 +81,12 @@ static void ProcessUnlockChildResponse(const WatcherHandle taskHandle, int fd,
     uint32_t *events, const void *context);
 
 // Forward declarations for unlock mount functions
-APPSPAWN_STATIC bool HandleUnlockEvent(AppSpawnContent *content, int uid, AppSpawnMsgNode *message,
+APPSPAWN_STATIC bool HandleUnlockEvent(AppSpawnContent *content, int userId, AppSpawnMsgNode *message,
     AppSpawnConnection *connection);
-APPSPAWN_STATIC int SendUnlockMsgToPrefork(AppSpawnContent *content, int uid);
-APPSPAWN_STATIC int DoUnlockMountSerial(AppSpawnContent *content, int uid);
-APPSPAWN_STATIC int ProcessUnlockMessage(int uid);
-APPSPAWN_STATIC int ForkAndDoUnlockMount(AppSpawnContent *content, int uid, AppSpawningCtx *property);
+APPSPAWN_STATIC int SendUnlockMsgToPrefork(AppSpawnContent *content, int userId);
+APPSPAWN_STATIC int DoUnlockMountSerial(AppSpawnContent *content, int userId);
+APPSPAWN_STATIC int ProcessUnlockMessage(int userId);
+APPSPAWN_STATIC int ForkAndDoUnlockMount(AppSpawnContent *content, int userId, AppSpawningCtx *property);
 
 // FD_CLOEXEC
 static inline void SetFdCtrl(int fd, int opt)
@@ -93,6 +102,7 @@ static inline void SetFdCtrl(int fd, int opt)
 static void AppQueueDestroyProc(const AppSpawnMgr *mgr, AppSpawnedProcess *appInfo, void *data)
 {
     pid_t pid = appInfo->pid;
+
     APPSPAWN_LOGI("kill %{public}s pid: %{public}d", appInfo->name, appInfo->pid);
     appInfo->killReason.reason = REASON_APPSPAWN_STOP;
     appInfo->killReason.errorCause = 0;
@@ -149,7 +159,7 @@ APPSPAWN_STATIC void WriteSignalInfoToFd(AppSpawnedProcess *appInfo, AppSpawnCon
 {
     APPSPAWN_CHECK(content->signalFd > 0, return, "Invalid signal fd[%{public}d]", content->signalFd);
     APPSPAWN_CHECK(appInfo->pid > 0, return, "Invalid pid[%{public}d]", appInfo->pid);
-    APPSPAWN_CHECK(appInfo->appUid > 0, return, "Invalid uid[%{public}d]", appInfo->appUid);
+    APPSPAWN_CHECK(appInfo->appUid > 0, return, "Invalid appUid[%{public}u]", appInfo->appUid);
     APPSPAWN_CHECK(appInfo->name != NULL, return, "Invalid name");
 
     cJSON *root = cJSON_CreateObject();
@@ -161,6 +171,9 @@ APPSPAWN_STATIC void WriteSignalInfoToFd(AppSpawnedProcess *appInfo, AppSpawnCon
     cJSON_AddNumberToObject(root, "uid", appInfo->appUid);
     cJSON_AddNumberToObject(root, "signal", signal);
     cJSON_AddStringToObject(root, "bundleName", appInfo->name);
+    if (appInfo->isSubspawn) {
+        cJSON_AddStringToObject(root, "processType", SUBSPAWN_SERVER_NAME);
+    }
     char *jsonString = cJSON_Print(root);
     cJSON_Delete(root);
     APPSPAWN_CHECK(jsonString != NULL, return, "jsonString is NULL");
@@ -223,6 +236,21 @@ APPSPAWN_STATIC void HandleDiedPid(pid_t pid, uid_t uid, int status)
     TerminateSpawnedProcess(appInfo);
 }
 
+int ReapSubspawnProcess(pid_t pid)
+{
+    AppSpawnedProcess *process = GetSubspawnProcess(pid);
+    if (process == NULL) {
+        return 0;
+    }
+    int status;
+    pid_t result = waitpid(pid, &status, WNOHANG);
+    if (result > 0) {
+        HandleDiedPid(pid, process->uid, status);
+        return 1;
+    }
+    return 0;
+}
+
 APPSPAWN_STATIC void ProcessSignal(const struct signalfd_siginfo *siginfo)
 {
     APPSPAWN_DUMPI("ProcessSignal signum %{public}d %{public}d", siginfo->ssi_signo, siginfo->ssi_pid);
@@ -237,6 +265,7 @@ APPSPAWN_STATIC void ProcessSignal(const struct signalfd_siginfo *siginfo)
             }
 #if (defined(CJAPP_SPAWN) || defined(NATIVE_SPAWN))
             if (OH_ListGetCnt(&GetAppSpawnMgr()->appQueue) == 0 &&
+                OH_ListGetCnt(&GetAppSpawnMgr()->subspawnQueue) == 0 &&
                 OH_ListGetCnt(&GetAppSpawnMgr()->appSpawnQueue) == 0) {
                 LE_StopLoop(LE_GetDefaultLoop());
             }
@@ -271,7 +300,7 @@ APPSPAWN_STATIC void CloseFdArgsFromConnection(AppSpawnConnection *connection)
     APPSPAWN_CHECK(connection != NULL, return, "Invalid connection");
     int fdCount = connection->receiverCtx.fdCount;
     int *fds = connection->receiverCtx.fds;
-    APPSPAWN_CHECK_LOGW(fds != NULL && fdCount > 0, return,
+    APPSPAWN_CHECK_LOGV(fds != NULL && fdCount > 0, return,
         "Invalid fd info %{public}d %{public}d", fds == NULL, fdCount);
 
     APPSPAWN_LOGI("CloseFdArgsFromConnection: close %{public}d fds", fdCount);
@@ -466,6 +495,20 @@ APPSPAWN_STATIC bool OnConnectionUserCheck(uid_t uid)
         1090, //storage_manager 1090
     };
 
+    // subspawn socket uids list
+    const uid_t subspawnUids[SUBSPAWN_MSG_USER_CHECK_COUNT] = {
+        APPSPAWN_ROOT_UID, // root 0
+        APPSPAWN_FOUNDATION_UID, // foundation 5523
+    };
+    if (IsSubSpawnMode(GetAppSpawnMgr())) {
+        for (int i = 0; i < SUBSPAWN_MSG_USER_CHECK_COUNT; i++) {
+            if (uid == subspawnUids[i]) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     for (int i = 0; i < APPSPAWN_MSG_USER_CHECK_COUNT; i++) {
         if (uid == uids[i]) {
             return true;
@@ -480,11 +523,8 @@ APPSPAWN_STATIC bool OnConnectionUserCheck(uid_t uid)
     return false;
 }
 
-static int OnConnection(const LoopHandle loopHandle, const TaskHandle server)
+static LE_STATUS AcceptConnectionStream(const LoopHandle loopHandle, const TaskHandle server, TaskHandle *stream)
 {
-    APPSPAWN_CHECK(server != NULL && loopHandle != NULL, return -1, "Error server");
-    static uint32_t connectionId = 0;
-    TaskHandle stream;
     LE_StreamInfo info = {};
     info.baseInfo.flags = TASK_STREAM | TASK_PIPE | TASK_CONNECT;
     info.baseInfo.close = OnClose;
@@ -493,21 +533,44 @@ static int OnConnection(const LoopHandle loopHandle, const TaskHandle server)
     info.sendMessageComplete = SendMessageComplete;
     info.recvMessage = OnReceiveRequest;
     info.handleRecvMsg = HandleRecvMessage;
-    LE_STATUS ret = LE_AcceptStreamClient(loopHandle, server, &stream, &info);
+    return LE_AcceptStreamClient(loopHandle, server, stream, &info);
+}
+
+static int OnConnection(const LoopHandle loopHandle, const TaskHandle server)
+{
+    APPSPAWN_CHECK(server != NULL && loopHandle != NULL, return -1, "Error server");
+    static uint32_t connectionId = 0;
+    TaskHandle stream;
+    LE_STATUS ret = AcceptConnectionStream(loopHandle, server, &stream);
     APPSPAWN_CHECK(ret == 0, return -1, "Failed to alloc stream");
 
     AppSpawnConnection *connection = (AppSpawnConnection *)LE_GetUserData(stream);
     APPSPAWN_CHECK(connection != NULL, return -1, "Failed to alloc stream");
+    connection->peerUid = (uid_t)-1;
+    connection->peerCredValid = false;
+    int socketFd = LE_GetSocketFd(stream);
     struct ucred cred = {-1, -1, -1};
     socklen_t credSize = sizeof(struct ucred);
-    if ((getsockopt(LE_GetSocketFd(stream), SOL_SOCKET, SO_PEERCRED, &cred, &credSize) < 0) ||
-        !OnConnectionUserCheck(cred.uid)) {
-        APPSPAWN_LOGE("Invalid uid %{public}d from client", cred.uid);
+    if (getsockopt(socketFd, SOL_SOCKET, SO_PEERCRED, &cred, &credSize) < 0) {
+        APPSPAWN_LOGE("Failed to get client credentials fd %{public}d errno %{public}d", socketFd, errno);
+        LE_CloseStreamTask(LE_GetDefaultLoop(), stream);
+        return -1;
+    }
+    if (credSize != sizeof(cred)) {
+        APPSPAWN_LOGE("Invalid client credential size %{public}u expected %{public}zu fd %{public}d",
+            (uint32_t)credSize, sizeof(cred), socketFd);
+        LE_CloseStreamTask(LE_GetDefaultLoop(), stream);
+        return -1;
+    }
+    if (!OnConnectionUserCheck(cred.uid)) {
+        APPSPAWN_LOGE("Rejected client uid %{public}d fd %{public}d", cred.uid, socketFd);
         LE_CloseStreamTask(LE_GetDefaultLoop(), stream);
         return -1;
     }
     SetFdCtrl(LE_GetSocketFd(stream), FD_CLOEXEC);
 
+    connection->peerUid = cred.uid;
+    connection->peerCredValid = true;
     connection->connectionId = ++connectionId;
     connection->stream = stream;
     connection->receiverCtx.fdCount = 0;
@@ -727,6 +790,7 @@ static void ProcessChildProcessFd(const WatcherHandle taskHandle, int fd, uint32
     AppSpawnedProcess *appInfo = GetSpawnedProcess(pid);
     if (appInfo == NULL) {
         APPSPAWN_LOGW("Cannot get app info by bundle name: %{public}d", pid);
+        LE_CloseTask(LE_GetDefaultLoop(), taskHandle);
         return;
     }
     ProcessMgrHookExecute(STAGE_SERVER_APP_DIED, GetAppSpawnContent(), appInfo);
@@ -1039,9 +1103,9 @@ static void UnlockChildTimeout(const TimerHandle taskHandle, void *context)
 
 APPSPAWN_STATIC void HandlePreforkUnlockMsg(AppSpawnContent *content, const AppSpawnUnlockMsg *unlockMsg)
 {
-    APPSPAWN_LOGI("HandlePreforkUnlockMsg: uid=%{public}d pid=%{public}d",
-        unlockMsg->uid, getpid());
-    int result = ProcessUnlockMessage(unlockMsg->uid);
+    APPSPAWN_LOGI("HandlePreforkUnlockMsg: userId=%{public}d pid=%{public}d",
+        unlockMsg->userId, getpid());
+    int result = ProcessUnlockMessage(unlockMsg->userId);
 
 #ifdef APPSPAWN_HISYSEVENT
     ReportKeyEvent(result == 0 ? UNLOCK_SUCCESS : "UNLOCK_MOUNT_FAIL");
@@ -1050,15 +1114,15 @@ APPSPAWN_STATIC void HandlePreforkUnlockMsg(AppSpawnContent *content, const AppS
     AppSpawnMgr *mgr = (AppSpawnMgr *)content;
     AppSpawnFds *childToParentFd = FindSpawningFdsByPid(mgr, getpid(), TYPE_CHILD_PARENT);
     APPSPAWN_ONLY_EXPER(childToParentFd == NULL || childToParentFd->fds[1] < 0,
-        APPSPAWN_LOGE("L1 prefork childToParentFd not found, uid=%{public}d result=%{public}d dropped",
-            unlockMsg->uid, result);
+        APPSPAWN_LOGE("L1 prefork childToParentFd not found, userId=%{public}d result=%{public}d dropped",
+            unlockMsg->userId, result);
 #ifdef APPSPAWN_HISYSEVENT
         ReportKeyEvent("UNLOCK_MOUNT_L1_RESULT_DROPPED");
 #endif
         ProcessExit(0));
 
-    APPSPAWN_LOGI("L1 prefork write result: uid=%{public}d result=%{public}d fd=%{public}d",
-        unlockMsg->uid, result, childToParentFd->fds[1]);
+    APPSPAWN_LOGI("L1 prefork write result: userId=%{public}d result=%{public}d fd=%{public}d",
+        unlockMsg->userId, result, childToParentFd->fds[1]);
     ssize_t writeSize = write(childToParentFd->fds[1], &result, sizeof(result));
     APPSPAWN_ONLY_EXPER(writeSize != sizeof(result),
 #ifdef APPSPAWN_HISYSEVENT
@@ -1283,7 +1347,7 @@ static void ProcessPreFork(AppSpawnContent *content, AppSpawningCtx *property)
 static int NormalSpawnChild(AppSpawnContent *content, AppSpawnClient *client, pid_t *childPid)
 {
     APPSPAWN_CHECK(client != NULL, return APPSPAWN_ARG_INVALID, "client is null");
-    int ret = InitForkContext((AppSpawningCtx *)client);
+    int ret = InitForkContext((AppSpawningCtx *)client); //创建pipefd
     APPSPAWN_CHECK(ret == 0, return ret, "init fork context failed");
     return AppSpawnProcessMsg(content, client, childPid);
 }
@@ -1473,6 +1537,9 @@ static int AppSpawnProcessMsgForPrefork(AppSpawnContent *content, AppSpawnClient
 
 static bool IsSupportPrefork(AppSpawnContent *content, AppSpawnClient *client)
 {
+    if (GetAppSpawnMsgType((AppSpawningCtx *)client) == MSG_SUBSPAWN_CREATE) {
+        return false;
+    }
 #ifdef APPSPAWN_SUPPORT_PREFORK
     if (client == NULL || content == NULL) {
         return false;
@@ -1520,13 +1587,49 @@ static void AbortSpawnAndCleanup(int ret, AppSpawnConnection *connection,
     DeleteAppSpawningCtx(property);
 }
 
-static void ProcessSpawnReqMsg(AppSpawnConnection *connection, AppSpawnMsgNode *message)
+static int CheckSubspawnReuse(AppSpawningCtx *property, pid_t *reusedPid)
+{
+    *reusedPid = 0;
+    AppSpawnMgr *mgr = GetAppSpawnMgr();
+    const AppSpawnMsgDacInfo *dac = GetAppProperty(property, TLV_DAC_INFO);
+    const char *bundleName = GetBundleName(property);
+    APPSPAWN_CHECK(dac != NULL && bundleName != NULL,
+        return APPSPAWN_SUBSPAWN_INSTANCE_INVALID, "Missing subspawn instance key");
+    ListNode *node = mgr->subspawnQueue.next;
+    while (node != &mgr->subspawnQueue) {
+        AppSpawnedProcess *process = ListEntry(node, AppSpawnedProcess, node);
+        node = node->next;
+        if (process->uid != dac->uid) {
+            continue;
+        }
+        if (ReapSubspawnProcess(process->pid) != 0) {
+            continue;
+        }
+        APPSPAWN_CHECK(strcmp(process->name, bundleName) == 0,
+            return APPSPAWN_SUBSPAWN_INSTANCE_INVALID, "Subspawn uid already belongs to another bundle");
+        *reusedPid = process->pid;
+        return 0;
+    }
+    for (node = mgr->appSpawnQueue.next; node != &mgr->appSpawnQueue; node = node->next) {
+        const AppSpawningCtx *pending = ListEntry(node, AppSpawningCtx, node);
+        if (pending == property || pending->state != APP_STATE_SPAWNING ||
+            GetAppSpawnMsgType(pending) != MSG_SUBSPAWN_CREATE) {
+            continue;
+        }
+        const AppSpawnMsgDacInfo *pendingDac = GetAppProperty(pending, TLV_DAC_INFO);
+        APPSPAWN_CHECK(pendingDac == NULL || pendingDac->uid != dac->uid,
+            return APPSPAWN_SUBSPAWN_INSTANCE_INVALID, "Subspawn instance creation is already in progress");
+    }
+    return 0;
+}
+
+static AppSpawningCtx *CreateSpawnRequest(AppSpawnConnection *connection, AppSpawnMsgNode *message)
 {
     int ret = CheckAppSpawnMsg(message);
     if (ret != 0) {
         SendResponse(connection, &message->msgHeader, ret, 0);
         DeleteAppSpawnMsg(&message);
-        return;
+        return NULL;
     }
 
     if (IsDeveloperModeOpen()) {
@@ -1541,16 +1644,77 @@ static void ProcessSpawnReqMsg(AppSpawnConnection *connection, AppSpawnMsgNode *
     if (property == NULL) {
         SendResponse(connection, &message->msgHeader, APPSPAWN_SYSTEM_ERROR, 0);
         DeleteAppSpawnMsg(&message);
-        return;
+        return NULL;
     }
 
     property->state = APP_STATE_SPAWNING;
     property->message = message;
     message->connection = connection;
 
-    StartAppspawnTrace("STAGE_PARENT_MSG_DECODE");
-    ret = AppSpawnHookExecute(STAGE_PARENT_MSG_DECODE, HOOK_STOP_WHEN_ERROR, GetAppSpawnContent(), &property->client);
+    return property;
+}
+
+static void ProcessSpawnCreateSubspawn(AppSpawnConnection *connection, AppSpawnMsgNode *message)
+{
+    AppSpawnMgr *mgr = GetAppSpawnMgr();
+    if (mgr->content.mode != MODE_FOR_APP_SPAWN ||
+        strcmp(mgr->content.longProcName, APPSPAWN_SERVER_NAME) != 0) {
+        SendResponse(connection, &message->msgHeader, APPSPAWN_SUBSPAWN_INSTANCE_INVALID, 0);
+        DeleteAppSpawnMsg(&message);
+        return;
+    }
+    AppSpawningCtx *property = CreateSpawnRequest(connection, message);
+    APPSPAWN_CHECK_ONLY_EXPER(property != NULL, return);
+
+    StartAppspawnTrace("STAGE_CREATE_SUBSPAWN_PRE_FORK");
+    int ret = AppSpawnHookExecute(STAGE_CREATE_SUBSPAWN_PRE_FORK, HOOK_STOP_WHEN_ERROR,
+        GetAppSpawnContent(), &property->client);
     FinishAppspawnTrace();
+    // SPM may replace and free the original message, including on a later hook failure.
+    message = property->message;
+    APPSPAWN_CHECK(ret == 0, AbortSpawnAndCleanup(ret, connection, message, property);
+        return, "Subspawn PRE_FORK hook failed: %{public}d", ret);
+
+    pid_t reusedPid = 0;
+    ret = CheckSubspawnReuse(property, &reusedPid);
+    APPSPAWN_CHECK(ret == 0, AbortSpawnAndCleanup(ret, connection, message, property);
+        return, "Subspawn instance reuse check failed: %{public}d", ret);
+    if (reusedPid > 0) {
+        AppSpawnHookExecute(STAGE_SERVER_SPAWN_ABORT, 0, GetAppSpawnContent(), &property->client);
+        SendResponse(connection, &message->msgHeader, 0, reusedPid);
+        DeleteAppSpawningCtx(property);
+        return;
+    }
+
+    property->client.flags &= ~APP_COLD_START;
+    DumpAppSpawnMsg(message);
+    clock_gettime(CLOCK_MONOTONIC, &property->spawnStart);
+    ret = NormalSpawnChild(GetAppSpawnContent(), &property->client, &property->pid);
+    AppSpawnHookExecute(STAGE_PARENT_POST_FORK, 0, GetAppSpawnContent(), &property->client);
+    APPSPAWN_CHECK(ret == 0, AbortSpawnAndCleanup(ret, connection, message, property);
+        return, "Subspawn fork failed: %{public}d", ret);
+
+    ret = AddChildWatcher(property);
+    if (ret != 0) {
+        (void)kill(property->pid, SIGKILL);
+        AbortSpawnAndCleanup(ret, connection, message, property);
+    }
+}
+
+static void ProcessSpawnReqMsg(AppSpawnConnection *connection, AppSpawnMsgNode *message)
+{
+    AppSpawningCtx *property = CreateSpawnRequest(connection, message);
+    APPSPAWN_CHECK_ONLY_EXPER(property != NULL, return);
+
+    StartAppspawnTrace("STAGE_PARENT_MSG_DECODE");
+    int ret = AppSpawnHookExecute(STAGE_PARENT_MSG_DECODE, HOOK_STOP_WHEN_ERROR,
+        GetAppSpawnContent(), &property->client);
+    FinishAppspawnTrace();
+    message = property->message;
+    if (IsSubSpawnMode(GetAppSpawnMgr())) {
+        APPSPAWN_CHECK(ret == 0, AbortSpawnAndCleanup(ret, connection, message, property);
+            return, "Subspawn MSG_DECODE hook failed: %{public}d, aborting spawn", ret);
+    }
     // Check if SPM message rebuild hook failed
     APPSPAWN_CHECK(ret == 0, SendResponse(connection, &message->msgHeader, ret, 0);
         DeleteAppSpawningCtx(property);
@@ -1564,13 +1728,21 @@ static void ProcessSpawnReqMsg(AppSpawnConnection *connection, AppSpawnMsgNode *
 
     DumpAppSpawnMsg(property->message);
 
+    if (IsSubSpawnMode(GetAppSpawnMgr())) {
+        property->client.flags &= ~APP_COLD_START;
+    }
+
     clock_gettime(CLOCK_MONOTONIC, &property->spawnStart);
     ret = RunAppSpawnProcessMsg(GetAppSpawnContent(), &property->client, &property->pid);
     AppSpawnHookExecute(STAGE_PARENT_POST_FORK, 0, GetAppSpawnContent(), &property->client);
     APPSPAWN_CHECK(ret == 0, AbortSpawnAndCleanup(ret, connection, message, property);
         return, "POST_FORK hook failed: %{public}d", ret);
 
-    if (AddChildWatcher(property) != 0) { // wait child process result
+    int watcherRet = AddChildWatcher(property);
+    if (watcherRet != 0) { // wait child process result
+        if (IsSubSpawnMode(GetAppSpawnMgr())) {
+            ret = watcherRet;
+        }
         kill(property->pid, SIGKILL);
         AbortSpawnAndCleanup(ret, connection, message, property);
         return;
@@ -1637,7 +1809,16 @@ static void WaitChildTimeout(const TimerHandle taskHandle, void *context)
 static int ProcessChildFdCheck(int fd, AppSpawningCtx *property)
 {
     int result = 0;
-    (void)read(fd, &result, sizeof(result));
+    ssize_t received;
+    do {
+        received = read(fd, &result, sizeof(result));
+    } while (received < 0 && errno == EINTR);
+    if (received != sizeof(result)) {
+        result = APPSPAWN_SYSTEM_ERROR;
+        if (property->pid > 0) {
+            (void)kill(property->pid, SIGKILL);
+        }
+    }
     APPSPAWN_DUMPI("Child process:%{public}s success pid:%{public}d appId:%{public}u result:%{public}d",
         GetProcessName(property), property->pid, property->client.id, result);
     APPSPAWN_CHECK(property->message != NULL, return -1, "Invalid message in ctx %{public}d", property->client.id);
@@ -1672,8 +1853,10 @@ APPSPAWN_STATIC AppSpawnedProcess *InitSpawnedProcessInfo(AppSpawningCtx *proper
         GetAppSpawnMsgInfo(property->message, TLV_ACCESS_TOKEN_INFO);
     uint64_t tokenid = (tokenInfo != NULL) ? tokenInfo->accessTokenIdEx : 0;
 
-    AppSpawnedProcess *appInfo = AddSpawnedProcess(property->pid, GetBundleName(property),
-        appIndex, isDebuggable, tokenid);
+    bool creatingInstance = GetAppSpawnMsgType(property) == MSG_SUBSPAWN_CREATE;
+    AppSpawnedProcess *appInfo = creatingInstance ?
+        AddSubspawnProcess(property->pid, GetBundleName(property), appIndex, isDebuggable, tokenid) :
+        AddSpawnedProcess(property->pid, GetBundleName(property), appIndex, isDebuggable, tokenid);
     APPSPAWN_CHECK(appInfo != NULL, return NULL, "Failed to add spawned process");
     appInfo->isDaemonBin = IsDaemonBinProperty(property);
 
@@ -1684,6 +1867,9 @@ APPSPAWN_STATIC AppSpawnedProcess *InitSpawnedProcessInfo(AppSpawningCtx *proper
     appInfo->spawnStart.tv_nsec = property->spawnStart.tv_nsec;
     appInfo->lockBundleRefAdded = property->lockBundleRefAdded;  // Copy flag from AppSpawningCtx
     appInfo->spmRefAdded = property->spmRefAdded;  // Copy SPM refcount flag
+    if (appInfo->isSubspawn) {
+        property->spmRefAdded = 0;
+    }
     appInfo->lockPath = property->lockPath;  // Transfer lockPath ownership to AppSpawnedProcess
     property->lockPath = NULL;  // Prevent double free
 
@@ -1718,6 +1904,11 @@ static void ProcessChildResponse(const WatcherHandle taskHandle, int fd, uint32_
     AppSpawnedProcess *appInfo = InitSpawnedProcessInfo(property);
     APPSPAWN_ONLY_EXPER(appInfo == NULL, HandleSpawnProcessInfoFail(property);
         return);
+    bool creatingInstance = GetAppSpawnMsgType(property) == MSG_SUBSPAWN_CREATE;
+    if (creatingInstance && property->forkCtx.timer != NULL) {
+        LE_StopTimer(LE_GetDefaultLoop(), property->forkCtx.timer);
+        property->forkCtx.timer = NULL;
+    }
 
 #ifdef DEBUG_BEGETCTL_BOOT
     if (IsDeveloperModeOpen()) {
@@ -1777,16 +1968,30 @@ static int CreateAppSpawnServer(TaskHandle *server, const char *socketName)
     int ret = snprintf_s(path, sizeof(path), sizeof(path) - 1, "%s%s", APPSPAWN_SOCKET_DIR, socketName);
     APPSPAWN_CHECK(ret > 0, return -1, "Failed to snprintf_s %{public}d", ret);
     int socketId = GetControlSocket(socketName);
+    bool subspawn = IsSubSpawnMode(GetAppSpawnMgr());
+    if (subspawn) {
+        const SubspawnStartInfo *start = GetSubspawnStartInfo();
+        APPSPAWN_CHECK(start->listenFd >= 0, return -1, "Subspawn listen fd not inherited");
+        socketId = start->listenFd;
+        ret = strcpy_s(path, sizeof(path), start->socketName);
+        APPSPAWN_CHECK(ret == EOK, return -1, "Invalid subspawn socket path");
+    }
     APPSPAWN_LOGI("get socket form env %{public}s socketId %{public}d", socketName, socketId);
 
     LE_StreamServerInfo info = {};
-    info.baseInfo.flags = TASK_STREAM | TASK_PIPE | TASK_SERVER;
+    if (subspawn) {
+        info.baseInfo.flags = TASK_STREAM | TASK_SERVER;
+    } else {
+        info.baseInfo.flags = TASK_STREAM | TASK_PIPE | TASK_SERVER;
+    }
     info.socketId = socketId;
     info.server = path;
     info.baseInfo.close = OnListenFdClose;
     info.incommingConnect = OnConnection;
 
-    MakeDirRec(path, 0711, 0);  // 0711 default mask
+    if (!subspawn) {
+        MakeDirRec(path, 0711, 0);
+    }
     ret = LE_CreateStreamServer(LE_GetDefaultLoop(), server, &info);
     APPSPAWN_CHECK(ret == 0, return -1, "Failed to create socket for %{public}s errno: %{public}d", path, errno);
     SetFdCtrl(LE_GetSocketFd(*server), FD_CLOEXEC);
@@ -1959,9 +2164,20 @@ static void AppSpawnRun(AppSpawnContent *content, int argc, char *const argv[])
     APPSPAWN_KLOGI("AppSpawnRun mode: %{public}d", content->mode);
 
     LE_STATUS status = LE_CreateSignalTask(LE_GetDefaultLoop(), &appSpawnContent->sigHandler, ProcessSignal);
+    int childSignal = -1;
+    int termSignal = -1;
     if (status == 0) {
-        (void)LE_AddSignal(LE_GetDefaultLoop(), appSpawnContent->sigHandler, SIGCHLD);
-        (void)LE_AddSignal(LE_GetDefaultLoop(), appSpawnContent->sigHandler, SIGTERM);
+        childSignal = LE_AddSignal(LE_GetDefaultLoop(), appSpawnContent->sigHandler, SIGCHLD);
+        termSignal = LE_AddSignal(LE_GetDefaultLoop(), appSpawnContent->sigHandler, SIGTERM);
+    }
+    if (IsSubSpawnMode(appSpawnContent)) {
+        int result = status == 0 && childSignal == 0 && termSignal == 0 ? 0 : APPSPAWN_SUBSPAWN_PRESET_FAILED;
+        SubspawnNotifyReady(result);
+        if (result != 0) {
+            (void)ServerStageHookExecute(STAGE_SERVER_EXIT, content);
+            AppSpawnDestroyContent(content);
+            return;
+        }
     }
 
     if (IsAppSpawnMode(appSpawnContent) || IsHybridSpawnMode(appSpawnContent)) {
@@ -2019,17 +2235,39 @@ AppSpawnContent *AppSpawnCreateContent(const char *socketName, char *longProcNam
         APPSPAWN_CHECK(ret == 0, AppSpawnDestroyContent(&appSpawnContent->content);
             return NULL, "Failed to create server");
     }
-    appSpawnContent->content.enablePerfork = IsEnablePrefork();
+    appSpawnContent->content.enablePerfork = IsSubSpawnMode(appSpawnContent) ? 0 : IsEnablePrefork();
     return &appSpawnContent->content;
 }
 
-void CheckSingleThread(void)
+#ifdef APPSPAWN_HISYSEVENT
+APPSPAWN_STATIC void AppendThreadToList(const char *tidName, const char *comm, char *threadList,
+    size_t listSize, size_t *listLen, int *truncated)
+{
+    int listWriteLen = sprintf_s(threadList + *listLen, listSize - *listLen, "%s%s:%s",
+        *listLen > 0 ? ";" : "", tidName, comm);
+    if (listWriteLen > 0) {
+        *listLen += (size_t)listWriteLen;
+    } else {
+        *truncated = 1;
+    }
+}
+
+APPSPAWN_STATIC void ReportMultiThreadEvent(const char *serviceName, int count,
+    const char *threadList, int truncated)
+{
+    char eventName[THREAD_LIST_BUFFER_SIZE + 96] = {0};
+    int eventNameLen = sprintf_s(eventName, sizeof(eventName), "%s service=%s count=%d threads=%s%s",
+        MULTI_THREAD_DETECTED, serviceName, count, threadList, truncated > 0 ? ";..." : "");
+    APPSPAWN_CHECK_ONLY_EXPER(eventNameLen > 0, ReportKeyEvent(MULTI_THREAD_DETECTED); return);
+    ReportKeyEvent(eventName);
+}
+#endif
+
+void CheckSingleThread(const char *serviceName)
 {
     DIR *dir = opendir("/proc/self/task");
-    if (dir == NULL) {
-        APPSPAWN_LOGW("skip thread count check: /proc unavailable, err=%{public}d", errno);
-        return;
-    }
+    APPSPAWN_CHECK_LOGW(dir != NULL, return,
+        "skip thread count check: /proc unavailable, err=%{public}d, service: %{public}s", errno, serviceName);
     int count = 0;
     struct dirent *entry = NULL;
     while ((entry = readdir(dir)) != NULL) {
@@ -2038,13 +2276,15 @@ void CheckSingleThread(void)
         }
         count++;
     }
-    if (count <= 1) {
-        closedir(dir);
-        APPSPAWN_LOGI("single thread check passed");
-        return;
-    }
+    APPSPAWN_CHECK_LOGV(count > 1, closedir(dir); return,
+        "single thread check passed, service: %{public}s", serviceName);
     rewinddir(dir);
-    APPSPAWN_LOGF("thread count: %{public}d, expected: 1", count);
+    APPSPAWN_LOGF("thread count: %{public}d, expected: 1, service: %{public}s", count, serviceName);
+#ifdef APPSPAWN_HISYSEVENT
+    char threadList[THREAD_LIST_BUFFER_SIZE] = {0};
+    size_t listLen = 0;
+    int truncated = 0;
+#endif
     while ((entry = readdir(dir)) != NULL) {
         if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) {
             continue;
@@ -2061,9 +2301,14 @@ void CheckSingleThread(void)
         char *nl = strchr(comm, '\n');
         APPSPAWN_ONLY_EXPER(nl != NULL, *nl = '\0');
         APPSPAWN_LOGF("thread[%{public}s]: %{public}s", entry->d_name, comm);
+#ifdef APPSPAWN_HISYSEVENT
+        AppendThreadToList(entry->d_name, comm, threadList, sizeof(threadList), &listLen, &truncated);
+#endif
     }
     closedir(dir);
-    abort();
+#ifdef APPSPAWN_HISYSEVENT
+    ReportMultiThreadEvent(serviceName, count, threadList, truncated);
+#endif
 }
 
 APPSPAWN_STATIC int SetParameterWithRetry(const char *name, const char *value)
@@ -2109,12 +2354,15 @@ AppSpawnContent *StartSpawnService(const AppSpawnStartArg *startArg, uint32_t ar
 
     StartAppspawnTrace("AppSpawnLoadAutoRunModules");
     AppSpawnLoadAutoRunModules(arg->moduleType);  // load corresponding plugin according to startup mode
+    if (arg->mode == MODE_FOR_APP_SPAWN || arg->mode == MODE_FOR_SUB_SPAWN) {
+        AppSpawnLoadAutoRunModules(MODULE_SUBSPAWN);
+    }
     FinishAppspawnTrace();
     int ret = ServerStageHookExecute(STAGE_SERVER_PRELOAD, content);   // Preload, prase the sandbox
     APPSPAWN_CHECK(ret == 0, AppSpawnDestroyContent(content);
         return NULL, "Failed to prepare load %{public}s result: %{public}d", arg->serviceName, ret);
 #ifndef APPSPAWN_TEST
-    CheckSingleThread();
+    CheckSingleThread(arg->serviceName);
     if (content->runChildProcessor == NULL) {
         APPSPAWN_LOGE("ChildLooper is not registered for %{public}s", arg->serviceName);
         APPSPAWN_KLOGE("ChildLooper is not registered for %{public}s", arg->serviceName);
@@ -2164,8 +2412,11 @@ static void ProcessBegetCmdMsg(AppSpawnConnection *connection, AppSpawnMsgNode *
         return;
     }
     ProcessSpawnReqMsg(connection, msgNode);
+    // msgNode ownership is transferred to AppSpawningCtx inside ProcessSpawnReqMsg
+    // (CreateSpawnRequest frees it on every failure exit, DeleteAppSpawningCtx frees it
+    // on success/abort). Deleting it here would free a message the ctx still references,
+    // and a double free if the SPM decode-stage rebuild already replaced it.
     DeleteAppSpawnMsg(&message);
-    DeleteAppSpawnMsg(&msgNode);
 }
 
 
@@ -2246,6 +2497,9 @@ APPSPAWN_STATIC void ProcessCheckpointReqMsg(AppSpawnConnection *connection, App
     property->message = message;
     message->connection = connection;
     ret = AppSpawnHookExecute(STAGE_PARENT_MSG_DECODE, HOOK_STOP_WHEN_ERROR, GetAppSpawnContent(), &property->client);
+    // SPM rebuild hook may replace property->message and free the original message; refresh the
+    // local pointer before any later use (SendResponseEx below reads message->msgHeader).
+    message = property->message;
     APPSPAWN_ONLY_EXPER(ret != 0, APPSPAWN_LOGE("rebuild hook failed: %{public}d, aborting spawn", ret);
         SendResponse(connection, &message->msgHeader, ret, 0);
         DeleteAppSpawningCtx(property);
@@ -2391,7 +2645,7 @@ APPSPAWN_STATIC bool ProcessAppSpawnLockStatusMsg(AppSpawnConnection *connection
         // Sync path (L3): Both L1 and L2 failed, do serial mount in main process
         int mountResult = DoUnlockMountSerial(GetAppSpawnContent(), userId);
         *result = mountResult;
-        APPSPAWN_LOGI("L3 serial mount done: uid=%{public}d result=%{public}d", userId, mountResult);
+        APPSPAWN_LOGI("L3 serial mount done: userId=%{public}d result=%{public}d", userId, mountResult);
         return false;
     }
     return false;
@@ -2459,6 +2713,43 @@ APPSPAWN_STATIC void ProcessObserveProcessSignalMsg(AppSpawnConnection *connecti
     DeleteAppSpawnMsg(&message);
 }
 
+APPSPAWN_STATIC bool IsSubspawnShutdownAllowed(const AppSpawnConnection *connection)
+{
+    return connection != NULL && connection->peerCredValid &&
+        (connection->peerUid == APPSPAWN_ROOT_UID || connection->peerUid == APPSPAWN_FOUNDATION_UID);
+}
+
+APPSPAWN_STATIC int ProcessSubspawnShutdownMsg(AppSpawnConnection *connection, AppSpawnMsgNode *message)
+{
+    APPSPAWN_CHECK(IsSubspawnShutdownAllowed(connection), return APPSPAWN_SUBSPAWN_INSTANCE_INVALID,
+        "Subspawn shutdown denied for peer uid %{public}u",
+        connection == NULL ? (uid_t)-1 : connection->peerUid);
+    AppSpawnMgr *mgr = GetAppSpawnMgr();
+    APPSPAWN_CHECK(mgr != NULL && mgr->content.mode == MODE_FOR_APP_SPAWN &&
+        strcmp(mgr->content.longProcName, APPSPAWN_SERVER_NAME) == 0,
+        return APPSPAWN_SUBSPAWN_INSTANCE_INVALID, "Only main appspawn can shut down a subspawn instance");
+    int ret = CheckAppSpawnMsg(message);
+    APPSPAWN_CHECK_ONLY_EXPER(ret == 0, return ret);
+    uint32_t length = 0;
+    const void *pidInfo = GetAppSpawnMsgExtInfo(message, MSG_EXT_NAME_SUBSPAWN_PID, &length);
+    pid_t pid = 0;
+    APPSPAWN_CHECK(pidInfo != NULL && length == sizeof(pid) &&
+        memcpy_s(&pid, sizeof(pid), pidInfo, sizeof(pid)) == 0 && pid > 0,
+        return APPSPAWN_SUBSPAWN_INSTANCE_INVALID, "Invalid subspawn shutdown pid");
+    const AppSpawnMsgDacInfo *dac = GetAppSpawnMsgInfo(message, TLV_DAC_INFO);
+    const AppSpawnMsgBundleInfo *bundle = GetAppSpawnMsgInfo(message, TLV_BUNDLE_INFO);
+    AppSpawnedProcess *process = GetSubspawnProcess(pid);
+    APPSPAWN_CHECK(process != NULL && dac != NULL && bundle != NULL &&
+        process->uid == dac->uid && strcmp(process->name, bundle->bundleName) == 0,
+        return APPSPAWN_SUBSPAWN_INSTANCE_INVALID, "Subspawn shutdown identity mismatch");
+    int status = 0;
+    APPSPAWN_CHECK(KillAndWaitStatus(pid, SIGTERM, &status) == 0,
+        return APPSPAWN_SYSTEM_ERROR, "Failed to reap subspawn instance %{public}d", pid);
+    // Use the normal death hooks for cgroup cleanup, socket removal and reference release.
+    HandleDiedPid(pid, process->uid, status);
+    return 0;
+}
+
 static void ProcessRecvMsg(AppSpawnConnection *connection, AppSpawnMsgNode *message)
 {
     AppSpawnMsg *msg = &message->msgHeader;
@@ -2468,8 +2759,19 @@ static void ProcessRecvMsg(AppSpawnConnection *connection, AppSpawnMsgNode *mess
         "Invalid msg id %{public}u %{public}u", connection->receiverCtx.nextMsgId, msg->msgId);
     connection->receiverCtx.nextMsgId++;
 
+    if (IsSubSpawnMode(GetAppSpawnMgr()) && msg->msgType != MSG_APP_SPAWN) {
+        SendResponse(connection, msg, APPSPAWN_SUBSPAWN_INSTANCE_INVALID, 0);
+        DeleteAppSpawnMsg(&message);
+        return;
+    }
+
     int ret;
     switch (msg->msgType) {
+        case MSG_SUBSPAWN_SHUTDOWN:
+            ret = ProcessSubspawnShutdownMsg(connection, message);
+            SendResponse(connection, msg, ret, 0);
+            DeleteAppSpawnMsg(&message);
+            break;
         case MSG_GET_RENDER_TERMINATION_STATUS: {  // get status
             AppSpawnResult result = {0};
             ret = ProcessTerminationStatusMsg(message, &result);
@@ -2477,6 +2779,9 @@ static void ProcessRecvMsg(AppSpawnConnection *connection, AppSpawnMsgNode *mess
             DeleteAppSpawnMsg(&message);
             break;
         }
+        case MSG_SUBSPAWN_CREATE:
+            ProcessSpawnCreateSubspawn(connection, message);
+            break;
         case MSG_SPAWN_SERVICE_BIN:
         case MSG_SPAWN_NATIVE_PROCESS:  // spawn msg
         case MSG_APP_SPAWN: {
@@ -2562,16 +2867,16 @@ static void ReforkPreforkIfNeeded(AppSpawnContent *content)
     }
 }
 
-static int TryLevel1PreforkUnlock(AppSpawnContent *content, int uid, AppSpawningCtx *property)
+static int TryLevel1PreforkUnlock(AppSpawnContent *content, int userId, AppSpawningCtx *property)
 {
     APPSPAWN_ONLY_EXPER(content->reservedPid <= 0, return APPSPAWN_SYSTEM_ERROR);
     AppSpawnMgr *mgr = (AppSpawnMgr *)content;
-    APPSPAWN_LOGI("TryLevel1PreforkUnlock: uid=%{public}d reservedPid=%{public}d",
-        uid, content->reservedPid);
+    APPSPAWN_LOGI("TryLevel1PreforkUnlock: userId=%{public}d reservedPid=%{public}d",
+        userId, content->reservedPid);
 
     do {
         AppSpawnFds *pcFds = FindSpawningFdsByPid(mgr, content->reservedPid, TYPE_PARENT_CHILD);
-        APPSPAWN_CHECK(pcFds != NULL && pcFds->fds[1] >= 0 && SendUnlockMsgToPrefork(content, uid) == 0, break,
+        APPSPAWN_CHECK(pcFds != NULL && pcFds->fds[1] >= 0 && SendUnlockMsgToPrefork(content, userId) == 0, break,
             "L1 failed: send unlock msg to prefork failed");
 
         AppSpawnFds *cpFds = FindSpawningFdsByPid(mgr, content->reservedPid, TYPE_CHILD_PARENT);
@@ -2610,16 +2915,16 @@ static int TryLevel1PreforkUnlock(AppSpawnContent *content, int uid, AppSpawning
     return APPSPAWN_SYSTEM_ERROR;
 }
 
-APPSPAWN_STATIC bool HandleUnlockEvent(AppSpawnContent *content, int uid, AppSpawnMsgNode *message,
+APPSPAWN_STATIC bool HandleUnlockEvent(AppSpawnContent *content, int userId, AppSpawnMsgNode *message,
     AppSpawnConnection *connection)
 {
     APPSPAWN_CHECK(content != NULL, return false, "HandleUnlockEvent: Invalid content");
-    APPSPAWN_CHECK(uid > 0, return false, "HandleUnlockEvent: Invalid uid");
+    APPSPAWN_CHECK(userId > 0, return false, "HandleUnlockEvent: Invalid userId");
     APPSPAWN_CHECK(message != NULL, return false, "HandleUnlockEvent: Invalid message");
     APPSPAWN_CHECK(connection != NULL, return false, "HandleUnlockEvent: Invalid connection");
 
-    APPSPAWN_LOGI("HandleUnlockEvent start: uid=%{public}d reservedPid=%{public}d",
-        uid, content->reservedPid);
+    APPSPAWN_LOGI("HandleUnlockEvent start: userId=%{public}d reservedPid=%{public}d",
+        userId, content->reservedPid);
 
     // Create property context for L1/L2 async operations
     // NOTE: property->message and message->connection are used by L1/L2:
@@ -2635,17 +2940,17 @@ APPSPAWN_STATIC bool HandleUnlockEvent(AppSpawnContent *content, int uid, AppSpa
 
     do {
         // Level 1: Reuse prefork child process (zero fork overhead)
-        APPSPAWN_ONLY_EXPER(TryLevel1PreforkUnlock(content, uid, property) == 0,
+        APPSPAWN_ONLY_EXPER(TryLevel1PreforkUnlock(content, userId, property) == 0,
             APPSPAWN_LOGI("HandleUnlockEvent L1 async started: pid=%{public}d", property->pid);
             async = true;
             break);
 
         // Level 2: Fork new child process with pipe for result
-        APPSPAWN_ONLY_EXPER(ForkAndDoUnlockMount(content, uid, property) == 0, async = true;
+        APPSPAWN_ONLY_EXPER(ForkAndDoUnlockMount(content, userId, property) == 0, async = true;
             break);
 
         // Both L1 and L2 failed, caller will handle L3 serial mount
-        APPSPAWN_LOGI("HandleUnlockEvent L1/L2 both failed, uid=%{public}d", uid);
+        APPSPAWN_LOGI("HandleUnlockEvent L1/L2 both failed, userId=%{public}d", userId);
         property->message = NULL;
         DeleteAppSpawningCtx(property);
     } while (0);
@@ -2654,7 +2959,7 @@ APPSPAWN_STATIC bool HandleUnlockEvent(AppSpawnContent *content, int uid, AppSpa
     return async;
 }
 
-APPSPAWN_STATIC int SendUnlockMsgToPrefork(AppSpawnContent *content, int uid)
+APPSPAWN_STATIC int SendUnlockMsgToPrefork(AppSpawnContent *content, int userId)
 {
     APPSPAWN_CHECK(content != NULL, return APPSPAWN_ARG_INVALID,
                   "SendUnlockMsgToPrefork: Invalid content");
@@ -2667,7 +2972,7 @@ APPSPAWN_STATIC int SendUnlockMsgToPrefork(AppSpawnContent *content, int uid)
 
     AppSpawnPipeMsg msg = {0};
     msg.type = MSG_LOCK_STATUS;
-    msg.msg.unlockMsg.uid = uid;
+    msg.msg.unlockMsg.userId = userId;
 
     ssize_t writeSize = write(pcFds->fds[1], &msg, sizeof(msg));
     if (writeSize != sizeof(msg)) {
@@ -2676,12 +2981,12 @@ APPSPAWN_STATIC int SendUnlockMsgToPrefork(AppSpawnContent *content, int uid)
         return APPSPAWN_PIPE_ERROR;
     }
 
-    APPSPAWN_LOGI("SendUnlockMsgToPrefork success: uid=%{public}d fd=%{public}d",
-        uid, pcFds->fds[1]);
+    APPSPAWN_LOGI("SendUnlockMsgToPrefork success: userId=%{public}d fd=%{public}d",
+        userId, pcFds->fds[1]);
     return 0;
 }
 
-APPSPAWN_STATIC int ForkAndDoUnlockMount(AppSpawnContent *content, int uid, AppSpawningCtx *property)
+APPSPAWN_STATIC int ForkAndDoUnlockMount(AppSpawnContent *content, int userId, AppSpawningCtx *property)
 {
     APPSPAWN_CHECK(content != NULL, return APPSPAWN_ARG_INVALID, "ForkAndDoUnlockMount: Invalid content");
     APPSPAWN_CHECK(property != NULL, return APPSPAWN_ARG_INVALID, "ForkAndDoUnlockMount: Invalid property");
@@ -2698,9 +3003,9 @@ APPSPAWN_STATIC int ForkAndDoUnlockMount(AppSpawnContent *content, int uid, AppS
     }
     if (pid == 0) {
         HilogCloseSocketFd();
-        int result = ProcessUnlockMessage(uid);
-        APPSPAWN_LOGI("L2 child write result: uid=%{public}d result=%{public}d fd=%{public}d",
-            uid, result, property->forkCtx.fd[1]);
+        int result = ProcessUnlockMessage(userId);
+        APPSPAWN_LOGI("L2 child write result: userId=%{public}d result=%{public}d fd=%{public}d",
+            userId, result, property->forkCtx.fd[1]);
         ssize_t writeSize = write(property->forkCtx.fd[1], &result, sizeof(result));
         APPSPAWN_CHECK_ONLY_LOG(writeSize == sizeof(result),
             "L2 write result failed %{public}zd %{public}d", writeSize, errno);
@@ -2732,27 +3037,27 @@ APPSPAWN_STATIC int ForkAndDoUnlockMount(AppSpawnContent *content, int uid, AppS
     return 0;
 }
 
-APPSPAWN_STATIC int DoUnlockMountSerial(AppSpawnContent *content, int uid)
+APPSPAWN_STATIC int DoUnlockMountSerial(AppSpawnContent *content, int userId)
 {
-    APPSPAWN_LOGI("DoUnlockMountSerial: uid=%{public}d", uid);
+    APPSPAWN_LOGI("DoUnlockMountSerial: userId=%{public}d", userId);
 
-    int result = ProcessUnlockMessage(uid);
+    int result = ProcessUnlockMessage(userId);
 
-    APPSPAWN_LOGI("DoUnlockMountSerial done: uid=%{public}d result=%{public}d", uid, result);
+    APPSPAWN_LOGI("DoUnlockMountSerial done: userId=%{public}d result=%{public}d", userId, result);
 #ifdef APPSPAWN_HISYSEVENT
     ReportKeyEvent(UNLOCK_MOUNT_L3_DONE);
 #endif
     return result;
 }
 
-APPSPAWN_STATIC int ProcessUnlockMessage(int uid)
+APPSPAWN_STATIC int ProcessUnlockMessage(int userId)
 {
-    APPSPAWN_LOGI("ProcessUnlockMessage start, uid=%{public}d", uid);
+    APPSPAWN_LOGI("ProcessUnlockMessage start, userId=%{public}d", userId);
 
-    // Set UID in content for hook function to retrieve
+    // Set userId in content for hook function to retrieve
     AppSpawnContent *content = GetAppSpawnContent();
     if (content != NULL) {
-        content->currentUnlockUid = uid;
+        content->currentUnlockUserId = userId;
     }
 
     // Save original scheduling policy and priority
@@ -2776,6 +3081,6 @@ APPSPAWN_STATIC int ProcessUnlockMessage(int uid)
     ret = sched_setscheduler(0, oldSchedPolicy, &oldParam);
     APPSPAWN_CHECK_ONLY_LOG(ret == 0, "restore scheduler failed ret=%{public}d", ret);
 
-    APPSPAWN_LOGI("ProcessUnlockMessage done, uid=%{public}d, result=%{public}d", uid, result);
+    APPSPAWN_LOGI("ProcessUnlockMessage done, userId=%{public}d, result=%{public}d", userId, result);
     return result;
 }

@@ -15,6 +15,13 @@
 
 #include "appspawn_adapter.h"
 
+#include <string>
+
+#include "appspawn_error.h"
+#include "appspawn_msg.h"
+#include "appspawn_service.h"
+#include "subspawn_manager.h"
+
 #include "accesstoken_kit.h"
 #include "appspawn_hook.h"
 #include "appspawn_manager.h"
@@ -26,9 +33,11 @@
 #include "tokenid_kit.h"
 #include "securec.h"
 
-#ifdef NORMAL_SANDBOX
+#include <cstdint>
 #include <cstring>
-#endif
+
+#include <fstream>
+#include <string>
 
 #ifdef WITH_SELINUX
 #include "hap_restorecon.h"
@@ -62,7 +71,8 @@ int SetAppAccessToken(const AppSpawnMgr *content, const AppSpawningCtx *property
     APPSPAWN_CHECK(tokenInfo != NULL, return APPSPAWN_MSG_INVALID,
         "No access token in msg %{public}s", GetProcessName(property));
 
-    if (IsNWebSpawnMode(content) || IsIsolatedNativeSpawnMode(content, property)) {
+    if (IsNWebSpawnMode(content) || IsIsolatedNativeSpawnMode(content, property) ||
+        IsSubspawnInstanceCreate(content, property)) {
         TokenIdKit tokenIdKit;
         tokenId = tokenIdKit.GetRenderTokenID(tokenInfo->accessTokenIdEx);
     } else {
@@ -75,6 +85,11 @@ int SetAppAccessToken(const AppSpawnMgr *content, const AppSpawningCtx *property
         ReportSpawnChildProcessFail(GetProcessName(property), ERR_APPSPAWN_MSG_PARAM_INVALID, APPSPAWN_MSG_INVALID);
 #endif
         return APPSPAWN_ACCESS_TOKEN_INVALID, "token type %{public}d is invalid", type);
+
+    if (IsSubSpawnMode(content)) {
+        APPSPAWN_LOGV("SetAppAccessToken: bypass SetSelfTokenID for subspawn child");
+        return 0;
+    }
 
     ret = SetSelfTokenID(tokenId);
     APPSPAWN_CHECK(ret == 0, return APPSPAWN_ACCESS_TOKEN_INVALID,
@@ -136,6 +151,10 @@ void SetHapDomainInfo(const AppSpawnMgr *content, const AppSpawningCtx *property
 
 int SetAppSelinuxCon(const AppSpawnMgr *content, const AppSpawningCtx *property)
 {
+    if (IsSubspawnInstanceCreate(content, property)) {
+        // exec of the subspawn binary performs the service domain transition.
+        return 0;
+    }
 #ifdef WITH_SELINUX
     const SpawnPolicy *pl = ResolvePolicy(property);
     if (pl->selinuxFrom == POLICY_SRC_SELINUX_SUDO) {
@@ -217,29 +236,32 @@ static const char *GetNormalSandboxPolicyName(const AppSpawningCtx *property)
 #endif
 #endif
 
-int SetSeccompFilter(const AppSpawnMgr *content, const AppSpawningCtx *property)
+static bool IsSeccompPolicyEnabled(const AppSpawningCtx *property)
 {
-    const SpawnPolicy *pl = ResolvePolicy(property);
-    APPSPAWN_CHECK_LOGV(pl->secCompEnable, return 0, "SetSeccompFilter: seccomp policy disabled, skip");
+    return ResolvePolicy(property)->secCompEnable != 0;
+}
+
 #ifdef WITH_SECCOMP
-    APPSPAWN_CHECK(property != nullptr, return 0, "property is NULL");
-    const char *appName = APP_NAME;
-    SeccompFilterType type = APP;
-
-#ifdef NORMAL_SANDBOX
-    appName = GetNormalSandboxPolicyName(property);
-#endif
-
-    if (IsNWebSpawnMode(content)) {
-        uint32_t len = 0;
-        char *processTypeChar =
-            reinterpret_cast<char *>(GetAppPropertyExt(property, MSG_EXT_NAME_PROCESS_TYPE, &len));
-        std::string processType = (processTypeChar != NULL) ? std::string(processTypeChar) : "";
-        if (processType == "render") {
-            return 0;
-        }
+static int ApplySubspawnSeccompPolicy()
+{
+    if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) {
+        APPSPAWN_LOGE("Failed to set subspawn no-new-privileges flag errno %{public}d", errno);
+        return APPSPAWN_SUBSPAWN_PRESET_FAILED;
     }
+    if (!IsEnableSeccomp()) {
+        APPSPAWN_LOGE("Mandatory subspawn seccomp is disabled by system configuration");
+        return APPSPAWN_SUBSPAWN_PRESET_FAILED;
+    }
+    if (!SetSeccompPolicyWithName(INDIVIDUAL, SUBSPAWN_NAME)) {
+        APPSPAWN_LOGE("Failed to set mandatory subspawn seccomp policy %{public}s errno %{public}d",
+            SUBSPAWN_NAME, errno);
+        return APPSPAWN_SUBSPAWN_PRESET_FAILED;
+    }
+    return 0;
+}
 
+static const char *GetAppSeccompPolicyName(const AppSpawningCtx *property, const char *appName)
+{
 #ifdef SECCOMP_PRIVILEGE
     if (IsDeveloperModeOpen()) {
         // Enable high permission seccomp policy for hishell in developer mode.
@@ -270,7 +292,39 @@ int SetSeccompFilter(const AppSpawnMgr *content, const AppSpawningCtx *property)
     if (CheckAppMsgFlagsSet(property, APP_FLAGS_ALLOW_IOURING) != 0) {
         appName = APP_ALLOW_IOURING;
     }
+    return appName;
+}
+#endif
 
+int SetSeccompFilter(const AppSpawnMgr *content, const AppSpawningCtx *property)
+{
+    const SpawnPolicy *pl = ResolvePolicy(property);
+    APPSPAWN_CHECK_LOGV(pl->secCompEnable, return 0, "SetSeccompFilter: seccomp policy disabled, skip");
+    APPSPAWN_CHECK_LOGV(IsSeccompPolicyEnabled(property), return 0, "SetSeccompFilter: seccomp disabled");
+#ifdef WITH_SECCOMP
+    APPSPAWN_CHECK(property != nullptr, return 0, "property is NULL");
+    const char *appName = APP_NAME;
+    SeccompFilterType type = APP;
+
+    if (IsSubspawnInstanceCreate(content, property)) {
+        return ApplySubspawnSeccompPolicy();
+    }
+
+#ifdef NORMAL_SANDBOX
+    appName = GetNormalSandboxPolicyName(property);
+#endif
+
+    if (IsNWebSpawnMode(content)) {
+        uint32_t len = 0;
+        char *processTypeChar =
+            reinterpret_cast<char *>(GetAppPropertyExt(property, MSG_EXT_NAME_PROCESS_TYPE, &len));
+        std::string processType = (processTypeChar != NULL) ? std::string(processTypeChar) : "";
+        if (processType == "render") {
+            return 0;
+        }
+    }
+
+    appName = GetAppSeccompPolicyName(property, appName);
     if (!SetSeccompPolicyWithName(type, appName)) {
         APPSPAWN_LOGE("Failed to set %{public}s seccomp filter and exit %{public}d", appName, errno);
         return -EINVAL;
@@ -295,7 +349,7 @@ int SetInternetPermission(const AppSpawningCtx *property)
     return 0;
 }
 
-static void InitAppCommonEnv(const AppSpawningCtx *property)
+void InitAppCommonEnv(const AppSpawningCtx *property)
 {
     AppDacInfo *appInfo = reinterpret_cast<AppDacInfo *>(GetAppProperty(property, TLV_DAC_INFO));
     if (appInfo == NULL) {
@@ -309,6 +363,53 @@ static void InitAppCommonEnv(const AppSpawningCtx *property)
     APPSPAWN_CHECK(ret == 0, return, "setenv failed, userid:%{public}u, errno: %{public}d", userId, errno);
 }
 
+#ifdef CUSTOM_SANDBOX
+static constexpr uint32_t DEVICE_ENV_CONFIG_MAX_ENTRIES = 256;
+static constexpr size_t DEVICE_ENV_CONFIG_MAX_LINE = 4096;
+static constexpr const char *APPENV_DIR_PREFIX = "/data/service/el1/";
+static constexpr const char *APPENV_DIR_USERID_SUFFIX = "/appenv/appenv.conf";
+
+void SetUserLevelEnvConfig(const AppSpawnMgr *content, const AppSpawningCtx *property)
+{
+    if (!IsAppSpawnMode(content)) {
+        return;
+    }
+    if (!CheckAppMsgFlagsSet(property, APP_FLAGS_CUSTOM_SANDBOX)) {
+        return;
+    }
+    char *userIdStr = reinterpret_cast<char *>(
+        GetAppPropertyExt(property, MSG_EXT_NAME_USERID, nullptr));
+    if (userIdStr == nullptr || userIdStr[0] == '\0') {
+        APPSPAWN_LOGW("SetUserLevelEnvConfig: userId is null, skip device env");
+        return;
+    }
+    std::string path = std::string(APPENV_DIR_PREFIX) + userIdStr + APPENV_DIR_USERID_SUFFIX;
+    std::ifstream file(path);
+    if (!file.is_open()) {
+        APPSPAWN_LOGW("no device env config at %{public}s, skip", path.c_str());
+        return;
+    }
+    std::string line;
+    uint32_t count = 0;
+    while (std::getline(file, line)) {
+        if (line.empty() || line[0] == '#' || line.size() > DEVICE_ENV_CONFIG_MAX_LINE ||
+            count >= DEVICE_ENV_CONFIG_MAX_ENTRIES) {
+            continue;
+        }
+        size_t pos = line.find('=');
+        if (pos == std::string::npos || pos == 0 || pos + 1 == line.size()) {
+            continue;
+        }
+        std::string key = line.substr(0, pos);
+        std::string value = line.substr(pos + 1);
+        APPSPAWN_CHECK_LOGW(setenv(key.c_str(), value.c_str(), 1) == 0, continue,
+            "setenv %{public}s failed, errno %{public}d", key.c_str(), errno);
+        count++;
+    }
+    APPSPAWN_LOGI("user-level env config loaded from %{public}s, count %{public}u", path.c_str(), count);
+}
+#endif // CUSTOM_SANDBOX
+
 int32_t SetEnvInfo(const AppSpawnMgr *content, const AppSpawningCtx *property)
 {
     const SpawnPolicy *pl = ResolvePolicy(property);
@@ -316,7 +417,6 @@ int32_t SetEnvInfo(const AppSpawnMgr *content, const AppSpawningCtx *property)
         APPSPAWN_CHECK_LOGV(pl->envEnable, return 0, "SetEnvInfo: skip by policy %{public}s", pl->name);
         return 0;
     }
-    InitAppCommonEnv(property);
 
     uint32_t size = 0;
     char *envStr = reinterpret_cast<char *>(GetAppPropertyExt(property, "AppEnv", &size));
@@ -347,17 +447,18 @@ int LoadSeLinuxConfig(void)
 uint32_t GetHostId(const AppSpawningCtx *property)
 {
     uint32_t hostId = 0; // The value of 0 is invalid. Its purpose is to initialize.
-    const char *userId =
+    // ParentUid ext info carries the hostProcessUid supplied by Ability Manager Service.
+    const char *parentUidStr =
         (const char *)(GetAppSpawnMsgExtInfo(property->message, MSG_EXT_NAME_PARENT_UID, nullptr));
-    if (userId == nullptr) {
-        APPSPAWN_LOGE("AppSpawn get hostId failed, userId is null");
+    if (parentUidStr == nullptr) {
+        APPSPAWN_LOGE("AppSpawn get hostId failed, parentUid is null");
         return hostId;
     }
 
     char *end;
     errno = 0;
     const int numberBase = 10;
-    hostId = strtoul(userId, &end, numberBase);
+    hostId = strtoul(parentUidStr, &end, numberBase);
     APPSPAWN_CHECK(errno != ERANGE && *end == '\0', return 0, "AppSpawn get hostId failed, errno=%d.", errno);
     return hostId;
 }
@@ -376,7 +477,7 @@ void CheckSpecialSpawnMode(const AppSpawnMgr *content, const AppSpawningCtx *pro
         } else {
             hapDomainInfo->hapFlags |= SELINUX_HAP_ISOLATED_GPU;
         }
-    } else if (IsIsolatedNativeSpawnMode(content, property)) {
+    } else if (IsIsolatedNativeSpawnMode(content, property) || IsIsolatedSubSpawnMode(content, property)) {
         hapDomainInfo->uid = GetHostId(property);
         hapDomainInfo->hapFlags |= SELINUX_HAP_ISOLATED_RENDER;
     }
