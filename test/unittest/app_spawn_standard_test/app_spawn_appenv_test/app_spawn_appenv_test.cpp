@@ -63,6 +63,10 @@ constexpr const char *TEST_PROCESS_NAME = "com.example.appenvtest";
  * appspawn_common.c, not exported). */
 constexpr uid_t APPENV_DIR_OWNER_UID = 1102;  // deviceinfo
 constexpr gid_t APPENV_DIR_OWNER_GID = 1102;  // deviceinfo
+/* AccessTokenIDInner bit layout: uniqueID[0:19] | type[27:28] | version[29:31].
+ * 0x20003039 = version 1 + type HAP + uniqueID 12345. A HAP token is required
+ * for both app and daemon-bin requests. */
+constexpr uint64_t TEST_HAP_ACCESS_TOKEN_ID = 0x20003039;
 
 void UnsetEnvIfPresent(const char *name)
 {
@@ -548,6 +552,73 @@ HWTEST_F(AppSpawnAppenvTest, AppSpawn_Appenv_SpawnSetAppEnv_NoAppEnv_001, TestSi
     ASSERT_NE(val, nullptr);
     EXPECT_EQ(strcmp(val, "user_level_only"), 0);
 #endif
+
+    DeleteAppSpawningCtx(property);
+    DeleteAppSpawnMgr(mgr);
+}
+
+/*
+ * @tc.name: AppSpawn_Appenv_SpawnSetAppEnv_EnvDisabled_001
+ * @tc.desc: SpawnSetAppEnv short-circuits at the envEnable policy gate
+ *           (appspawn_common.c:914) when the policy disables env — i.e. the
+ *           daemon-owned policy reached via a daemon bin request
+ *           (MSG_SPAWN_SERVICE_BIN + APP_FLAGS_DAEMON_BIN, the only profile
+ *           with envEnable=false). The whole chain (InitAppCommonEnv /
+ *           SetUserLevelEnvConfig / SetEnvInfo) is skipped, so USER is NOT
+ *           set (it is the first thing InitAppCommonEnv would do otherwise).
+ */
+HWTEST_F(AppSpawnAppenvTest, AppSpawn_Appenv_SpawnSetAppEnv_EnvDisabled_001, TestSize.Level0)
+{
+    AppSpawnMgr *mgr = CreateAppSpawnMgr(MODE_FOR_APP_SPAWN);
+    ASSERT_NE(mgr, nullptr);
+
+    /* Build a daemon-owned request (MSG_SPAWN_SERVICE_BIN + APP_FLAGS_DAEMON_BIN),
+     * the only policy with envEnable=false. AppSpawnTestHelper::CreateMsg does
+     * not fill TLVs for MSG_SPAWN_SERVICE_BIN, so the daemon request is built
+     * inline (same minimal TLV set as App_Spawn_Daemon_ResolvePolicy_DaemonSystem_001). */
+    AppSpawnClientHandle clientHandle = nullptr;
+    AppSpawnReqMsgHandle reqHandle = nullptr;
+    AppSpawningCtx *property = nullptr;
+    int ret = -1;
+    do {
+        ret = AppSpawnClientInit(APPSPAWN_SERVER_NAME, &clientHandle);
+        APPSPAWN_CHECK(ret == 0, break, "Failed to init client");
+
+        AppSpawnTestHelper helper;
+        helper.SetProcessName(TEST_PROCESS_NAME);
+        ret = AppSpawnReqMsgCreate(MSG_SPAWN_SERVICE_BIN, TEST_PROCESS_NAME, &reqHandle);
+        APPSPAWN_CHECK(ret == 0, break, "Failed to create daemon msg");
+        APPSPAWN_CHECK(AppSpawnReqMsgSetBundleInfo(reqHandle, 100, TEST_PROCESS_NAME) == 0,
+            break, "Failed to set bundle info");
+        APPSPAWN_CHECK(AppSpawnReqMsgSetAppAccessToken(reqHandle, TEST_HAP_ACCESS_TOKEN_ID) == 0,
+            break, "Failed to set access token");
+        APPSPAWN_CHECK(AppSpawnReqMsgSetAppDomainInfo(reqHandle, 1, "system_core") == 0,
+            break, "Failed to set domain info");
+        AppDacInfo dacInfo = {};
+        dacInfo.uid = TEST_APPUID_USER100;
+        dacInfo.gid = TEST_APPUID_USER100;
+        dacInfo.gidCount = 1;
+        dacInfo.gidTable[0] = TEST_APPUID_USER100;
+        APPSPAWN_CHECK(AppSpawnReqMsgSetAppDacInfo(reqHandle, &dacInfo) == 0,
+            break, "Failed to set dac info");
+        APPSPAWN_CHECK(AppSpawnReqMsgSetAppFlag(reqHandle, APP_FLAGS_DAEMON_BIN) == 0,
+            break, "Failed to set daemon bin flag");
+
+        property = helper.GetAppProperty(clientHandle, reqHandle);
+        APPSPAWN_CHECK(property != nullptr, break, "Failed to get property");
+        reqHandle = nullptr;  // ownership consumed by GetAppProperty
+        ret = 0;
+    } while (0);
+    if (reqHandle != nullptr) {
+        AppSpawnReqMsgFree(reqHandle);
+    }
+    AppSpawnClientDestroy(clientHandle);
+    ASSERT_EQ(ret, 0);
+
+    UnsetEnvIfPresent("USER");
+    EXPECT_EQ(SpawnSetAppEnv(mgr, property), 0);
+    /* envEnable=false short-circuits before InitAppCommonEnv, so USER stays unset. */
+    EXPECT_EQ(getenv("USER"), nullptr);
 
     DeleteAppSpawningCtx(property);
     DeleteAppSpawnMgr(mgr);
