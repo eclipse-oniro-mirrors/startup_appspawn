@@ -21,7 +21,7 @@
 
 ## 模块与 Hook
 
-- **禁止**调用 stub 之外的引擎符号：模块可用面 = `modules/module_engine/stub/libappspawn_stub.json` 的 18 个符号；新增引擎 API 必须先更新 stub json（及 `libappspawn_stub_versionscript`），否则模块加载直接失败。
+- **禁止**调用 stub 之外的引擎符号：模块可用面 = `modules/module_engine/stub/libappspawn.stub.json` 的 18 个符号；新增引擎 API 必须先更新 stub json（及 `libappspawn_stub_versionscript`），否则模块加载直接失败。
 - **禁止**重排/改名/复用 `STAGE_*` 或 `HOOK_PRIO_*`（`modules/module_engine/include/appspawn_hook.h`）：模块加载顺序与 hook 优先级是模块依赖的 ABI；新能力用新枚举值追加。
 - **禁止**在模块内手工调用另一个模块的内部函数：模块间协作只经 hook 链与公共数据（如 `AppSpawnContent` 的 `permissionQueue` 字段、`ExtData`）；跨模块直连会破坏加载顺序假设。
 - 新模块必须走 `MODULE_CONSTRUCTOR(void)` 自注册 + `ohos_shared_library` 依赖 `libappspawn_module_engine`，安装到 `lib*/appspawn/<type>`（照抄现有 `modules/*/BUILD.gn`）；禁止把模块逻辑硬编码进 `standard/` 主流程。
