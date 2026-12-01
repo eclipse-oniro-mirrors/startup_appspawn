@@ -198,34 +198,6 @@ __attribute__((always_inline)) inline int CreateSandboxDir(const char *path, mod
     return MakeDirRec(path, mode, 1);
 }
 
-// 扩展变量
-typedef struct TagSandboxContext SandboxContext;
-typedef struct TagVarExtraData VarExtraData;
-typedef int (*ReplaceVarHandler)(const SandboxContext *context,
-    const char *buffer, uint32_t bufferLen, uint32_t *realLen, const VarExtraData *extraData);
-/**
- * @brief 注册变量替换处理函数
- *
- * @param name 变量名
- * @param handler 处理函数
- * @return int
- */
-int AddVariableReplaceHandler(const char *name, ReplaceVarHandler handler);
-
-typedef struct TagAppSpawnSandboxCfg AppSpawnSandboxCfg;
-typedef int (*ProcessExpandSandboxCfg)(const SandboxContext *context,
-    const AppSpawnSandboxCfg *appSandbox, const char *name);
-#define EXPAND_CFG_HANDLER_PRIO_START 3
-
-/**
- * @brief 注册扩展属性处理函数
- *
- * @param name 扩展变量名
- * @param handleExpandCfg  处理函数
- * @return int
- */
-int RegisterExpandSandboxCfgHandler(const char *name, int prio, ProcessExpandSandboxCfg handleExpandCfg);
-
 #ifndef MODULE_DESTRUCTOR
 #define MODULE_CONSTRUCTOR(void) static void _init(void) __attribute__((constructor)); static void _init(void)
 #define MODULE_DESTRUCTOR(void) static void _destroy(void) __attribute__((destructor)); static void _destroy(void)

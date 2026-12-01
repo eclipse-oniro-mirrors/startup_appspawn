@@ -117,7 +117,7 @@ Hook stages (`STAGE_*`) and priorities (`HOOK_PRIO_*`) are defined in `appspawn_
 
 ## Sandbox
 
-Two implementations gated by the `appspawn_sandbox_new` GN arg (see `modules/sandbox/sandbox.gni`): `normal/` (legacy, default) and `modern/` (new). Sandbox JSON configs at repo root (`appdata-sandbox*.json`) install to `/etc/sandbox`.
+Implementation lives in `modules/sandbox/normal/` (see `modules/sandbox/sandbox.gni`). Sandbox JSON configs at repo root (`appdata-sandbox*.json`) install to `/etc/sandbox`.
 
 ## Constraints and boundaries
 

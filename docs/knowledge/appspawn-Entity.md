@@ -169,7 +169,7 @@ appspawn 部件核心业务实体的完整知识定义，涵盖静态概念、�
 | 子维度 | 内容 |
 |---|---|
 | 上层依赖 | `SandboxCore`（全静态类，`sandbox_core.h`）；`LoadAppSandboxConfigCJson` |
-| 下游影响 | 子进程挂载视图；DEC 设备策略；`RegisterExpandSandboxCfgHandler` 扩展段处理器 |
+| 下游影响 | 子进程挂载视图；DEC 设备策略 |
 | 平级关联 | SPM/tokenId（permission 段判权依据）；init 仓 system/chipset 沙箱（概念对照，机制同为 namespace） |
 
 ### 代码与符号

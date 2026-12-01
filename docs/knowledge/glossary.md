@@ -19,7 +19,7 @@ appspawn IPC 消息编码：头部 `AppSpawnMsg`（magic=0xEF201234、msgType、
 孵化流水线的确定性扩展点（`modules/module_engine/include/appspawn_hook.h:57-84`）：服务端期（SERVER_PRELOAD/LOCK/ARKWEB_PRELOAD/ARKWEB_UNLOAD/EXIT/APP_ADD/APP_CLEANUP/APP_DIED/SPAWN_ABORT）、父进程期（PARENT_PRE_FORK/POST_FORK/PRE_RELY/POST_RELY/MSG_DECODE/UNINSTALL/BOOT_IMG）、子进程期（CHILD_PRE_COLDBOOT/EXECUTE/PRE_RELY/POST_RELY/PRE_RUN）。与优先级（HOOK_PRIO_HIGHEST=1000...LOWEST=5000）共同决定 hook 执行序，属模块 ABI。
 
 ## 模块（module / MODULE_CONSTRUCTOR）
-功能 `.so`（安装 `lib*/appspawn/<type>`），加载时经 `MODULE_CONSTRUCTOR(void)`（`__attribute__((constructor))` 封装）自注册 hook。现有：common、sandbox、spm、ace_adapter、nweb_adapter、native_adapter、asan、sysevent 等（`modules/`）。模块可调引擎符号受 `libappspawn.stub.json` 限定。注意 `modules/modern/` 是未接线的实验代码（无 BUILD.gn 引用）。
+功能 `.so`（安装 `lib*/appspawn/<type>`），加载时经 `MODULE_CONSTRUCTOR(void)`（`__attribute__((constructor))` 封装）自注册 hook。现有：common、sandbox、spm、ace_adapter、nweb_adapter、native_adapter、asan、sysevent 等（`modules/`）。模块可调引擎符号受 `libappspawn.stub.json` 限定。
 
 ## SPM（Security Process Manager）
 内核权限子系统（access_token 侧接口 `SpmGetEntry/SpmInc/DecTokenidRefCnt/SpmInc/DecUidRefCnt` 等，经 `libpermsetproc_shared`）：维护 tokenid/uid 引用计数并持有内核权限数据。appspawn 在 STAGE_PARENT_MSG_DECODE 以内核数据重建权限 TLV（防消息伪造），并在 SPAWN_ABORT/APP_CLEANUP 时对称递减计数（`modules/spm/spm.c`）。区别于"设置 uid/gid"：实际 setresuid 在 `modules/common` 执行。
