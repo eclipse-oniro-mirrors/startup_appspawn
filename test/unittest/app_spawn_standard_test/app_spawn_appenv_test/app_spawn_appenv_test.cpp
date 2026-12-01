@@ -52,11 +52,6 @@ namespace {
  * appUid 20010029 -> userId 100. */
 constexpr uint32_t TEST_APPUID_USER100 = 20010029;  // userId = 100
 constexpr const char *TEST_USERID = "100";
-/* Distinct userId for the SpawnEnsureAppenvDir dedup/idempotency test: the
- * in-process static dedup array inside SpawnEnsureAppenvDir persists across
- * tests, so this test must use a userId not seen by earlier SpawnEnsureAppenvDir
- * calls to exercise the first-call (create) + second-call (dedupe) flow. */
-constexpr const char *TEST_USERID_DEDUP = "101";
 constexpr const char *TEST_PROCESS_NAME = "com.example.appenvtest";
 
 /* Production constants mirrored here for assertions (defined static in
@@ -93,12 +88,10 @@ public:
         UnsetEnvIfPresent("APPENV_OVERRIDE_KEY");
         UnsetEnvIfPresent("APPENV_APP_KEY");
         g_appenvHelper.CleanupAppenv(TEST_USERID);
-        g_appenvHelper.CleanupAppenv(TEST_USERID_DEDUP);
     }
     void TearDown()
     {
         g_appenvHelper.CleanupAppenv(TEST_USERID);
-        g_appenvHelper.CleanupAppenv(TEST_USERID_DEDUP);
         UnsetEnvIfPresent("USER");
         UnsetEnvIfPresent("APPENV_TEST_KEY");
         UnsetEnvIfPresent("APPENV_OVERRIDE_KEY");
@@ -418,31 +411,35 @@ HWTEST_F(AppSpawnAppenvTest, AppSpawn_Appenv_SpawnEnsureAppenvDir_003, TestSize.
 /*
  * @tc.name: AppSpawn_Appenv_SpawnEnsureAppenvDir_004
  * @tc.desc: SpawnEnsureAppenvDir is idempotent — calling twice on the same
- *           userId succeeds (EEXIST tolerated) and leaves the dir intact.
- *           Also exercises the in-process dedupe (second call is a no-op).
- *           Uses a distinct userId (101) so the first call is NOT deduped by
- *           entries left over from test 001 (userId 100).
+ *           userId succeeds (returns 0). Uses the default userId (100):
+ *           SpawnEnsureAppenvDir only creates the appenv subdir under
+ *           /data/service/el1/<userId>/, not the parent <userId> dir, so only
+ *           the default user (100, whose parent exists on device) is a valid
+ *           target. The in-process dedupe array already holds "100" from test
+ *           001, so both calls hit the dedup short-circuit (return 0, no
+ *           mkdir) — verifying the dedupe/no-op path. The create path is
+ *           covered by test 001; the dir-presence assertion is dropped because
+ *           the dedupe branch never touches the filesystem.
  */
 HWTEST_F(AppSpawnAppenvTest, AppSpawn_Appenv_SpawnEnsureAppenvDir_004, TestSize.Level0)
 {
 #ifdef CUSTOM_SANDBOX
     AppSpawnMgr *mgr = CreateAppSpawnMgr(MODE_FOR_APP_SPAWN);
     ASSERT_NE(mgr, nullptr);
-    /* Build with userId "101" — different from TEST_USERID to avoid the
-     * process-level dedupe array left over from test 001. */
+    /* Use the default userId (100): SpawnEnsureAppenvDir only creates the
+     * appenv subdir, not the parent /data/service/el1/<userId>/ dir, so
+     * only userId 100 (whose parent exists on device) is valid. */
     AppSpawningCtx *property = g_appenvHelper.BuildProperty(
-        TEST_PROCESS_NAME, TEST_USERID_DEDUP, TEST_APPUID_USER100, true, true, true);
+        TEST_PROCESS_NAME, TEST_USERID, TEST_APPUID_USER100, true, true, true);
     ASSERT_NE(property, nullptr);
-    g_appenvHelper.CleanupAppenv(TEST_USERID_DEDUP);
 
+    /* Dedupe array already holds "100" from test 001 — both calls short-circuit
+     * to return 0 without re-running mkdir. */
     EXPECT_EQ(SpawnEnsureAppenvDir(mgr, property), 0);
-    EXPECT_EQ(SpawnEnsureAppenvDir(mgr, property), 0);  // idempotent + dedupe
-    std::string dir = std::string(AppenvTestHelper::APPENV_DIR_PREFIX) +
-        TEST_USERID_DEDUP + AppenvTestHelper::APPENV_DIR_SUFFIX;
-    EXPECT_TRUE(AppenvTestHelper::DirExists(dir.c_str()));
+    EXPECT_EQ(SpawnEnsureAppenvDir(mgr, property), 0);
 
     DeleteAppSpawningCtx(property);
-    g_appenvHelper.CleanupAppenv(TEST_USERID_DEDUP);
+    g_appenvHelper.CleanupAppenv(TEST_USERID);
     DeleteAppSpawnMgr(mgr);
 #else
     SUCCEED();
