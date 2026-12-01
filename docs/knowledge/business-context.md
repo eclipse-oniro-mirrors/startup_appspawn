@@ -5,10 +5,10 @@
 ### 核心职责
 startup_appspawn 部件（`bundle.json` 部件名 `appspawn`，子系统 `startup`，version 3.1）是 OpenHarmony 的**应用进程孵化器**：接受应用程序框架（AbilityManagerService 等）的命令，fork 出应用/渲染/native 进程，为其设置权限（uid/gid/caps/tokenId/seccomp/SELinux 域），挂载应用沙箱，并调用应用框架入口。核心处理对象为"孵化请求消息 → 子进程形态"。
 
-- 服务端：本地 socket 监听（`standard/appspawn_service.c`），单线程事件循环处理 TLV 消息（孵化、dump、解锁挂载、lockstatus、devicedebug、ArkWeb 引擎装卸、checkpoint 镜像/工作进程等 17 类消息）；
+- 服务端：本地 socket 监听（`standard/appspawn_service.c`），单线程事件循环处理 TLV 消息（孵化、dump、解锁挂载、lockstatus、devicedebug、ArkWeb 引擎装卸、checkpoint 镜像/工作进程等 16 类消息；`AppSpawnMsgType` 为 16 个有效枚举值 + 哨兵 `MAX_TYPE_INVALID`）；
 - 孵化执行：fork/clone + 分阶段 hook 链（STAGE_PARENT_*/STAGE_CHILD_*）完成沙箱、uid/gid、caps、APL/DEC、代码签名等设置（`modules/` 各模块）；
 - 多变体：同一组源码编译出 5 个可执行（appspawn/nwebspawn/nativespawn/cjappspawn/hybridspawn，`standard/BUILD.gn`），另有 DF 变体 appspawndf 与小型系统 lite 版（`lite/`）；
-- 客户端 SDK：`interfaces/innerkits/client`（appspawn_client，29 个导出符号）与 dec_util（`interfaces/innerkits/dec_util/include/dec_api.h`）、hnpapi 两个附加 inner-kits。
+- 客户端 SDK：`interfaces/innerkits/client`（appspawn_client，31 个导出符号）与 dec_util（`interfaces/innerkits/dec_util/include/dec_api.h`）、hnpapi 两个附加 inner-kits。
 
 适配 small/standard 两类系统（`bundle.json` adapted_system_type: `["small","standard"]`）。
 
@@ -67,10 +67,10 @@ clis --> client : MSG_DEVICE_DEBUG / HNP
 | 输入 | 来源 | 主要内容 | 触发时机 |
 |---|---|---|---|
 | 孵化请求（MSG_APP_SPAWN / MSG_SPAWN_NATIVE_PROCESS） | AbilityManagerService 等经客户端库 | `AppSpawnMsg` 头 + TLV（bundle/DAC/domain/accessToken/owner/permission/internet/checkpoint）+ 扩展 TLV（render-cmd、AppEnv、HspList、Overlay 等 23 种）+ SCM_RIGHTS fd | AbilityManagerService 启动 ability |
-| 参数 | 系统参数服务 | `bootevent.boot.completed`（prefork 门槛）、`persist.sys.prefork.enable`、`startup.appspawn.lockstatus_<uid>`、`persist.appspawn.hybridspawn.enable` | 运行期 |
+| 参数 | 系统参数服务 | `bootevent.boot.completed`（prefork 门槛）、`persist.sys.prefork.enable`、`startup.appspawn.lockstatus_<uid>`、`persist.appspawn.hybridspawn.unified` | 运行期 |
 | 信号 | 内核 | SIGCHLD（子进程退出）、SIGTERM（停止） | signalfd 融入事件循环 |
 | pipe 消息 | prefork 保留子进程 | `AppSpawnPipeMsg`（MSG_APP_SPAWN prefork 变体 / MSG_LOCK_STATUS 解锁） | prefork 场景父→子 |
-| 控制类消息 | begetctl/devicedebug/AbilityManagerService | MSG_DUMP、MSG_BEGET_CMD、MSG_DEVICE_DEBUG、MSG_UNINSTALL_DEBUG_HAP、MSG_LOCK_STATUS、MSG_OBSERVE_PROCESS_SIGNAL_STATUS、MSG_LOAD/UNLOAD_WEBLIB_IN_APPSPAWN、MSG_SPAWN_IMAGE/WORKER_PROCESS、MSG_GET_RENDER_TERMINATION_STATUS | 调试/锁屏/渲染 |
+| 控制类消息（14 类） | begetctl/devicedebug/AbilityManagerService | MSG_DUMP、MSG_BEGET_CMD、MSG_BEGET_SPAWNTIME、MSG_UPDATE_MOUNT_POINTS、MSG_RESTART_SPAWNER、MSG_DEVICE_DEBUG、MSG_UNINSTALL_DEBUG_HAP、MSG_LOCK_STATUS、MSG_OBSERVE_PROCESS_SIGNAL_STATUS、MSG_LOAD_WEBLIB_IN_APPSPAWN、MSG_UNLOAD_WEBLIB_IN_APPSPAWN、MSG_SPAWN_IMAGE_PROCESS、MSG_SPAWN_WORKER_PROCESS、MSG_GET_RENDER_TERMINATION_STATUS | 调试/锁屏/渲染/解锁/ ArkWeb /checkpoint |
 | 沙箱/预加载配置 | `etc/sandbox/appdata-sandbox*.json`、`etc/appspawn/appspawn_preload.json`、`appspawn_preload_ets.json`、`appspawn_systemLib.json`、`appspawn_prelink_dso_list`、`etc/clone_app/clone_app_download_folder.json` | 挂载段、NAPI/ETS 预载清单、prelink dso、分身授权 | 服务启动（STAGE_SERVER_PRELOAD） |
 | lite 消息（小型系统） | samgr_lite（仅 AbilityManagerService 有权） | JSON `{"bundleName","identityID","uID","gID","capability"}`（bundleName 7-127 字节、identityID 1-24 字节、capability ≤10） | ID_CALL_CREATE_SERVICE |
 

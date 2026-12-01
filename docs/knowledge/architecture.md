@@ -1,5 +1,7 @@
 # 架构设计及约束
 
+> **行号锚说明（适用于 docs/knowledge 各篇）**：文中"路径:行号"锚基于本仓基线提交 `6257d235`（本 PR 的 base 快照，2026-11）。随代码演进行号会漂移，精确定位请以就近的**文件路径与符号名**为主，行号仅作初始参考。
+
 ## 架构设计
 
 ### 设计原则
@@ -40,7 +42,7 @@ package "util/" {
   [appspawn_error.h 错误码打包\nappspawn_utils.h CHECK 宏/日志\nappspawn_msg 常量] as util
 }
 package "interfaces/innerkits" {
-  [client\nappspawn_client.c + appspawn_msg.c\n(29 导出符号)] as client
+  [client\nappspawn_client.c + appspawn_msg.c\n(31 导出符号)] as client
   [dec_util / hnp] as otherkits
 }
 package "lite/" {

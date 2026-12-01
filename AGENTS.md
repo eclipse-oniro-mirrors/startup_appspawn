@@ -12,6 +12,13 @@ Before editing, state in your reply: the task category, the `docs/` page(s) you 
 
 ### In-repo knowledge base (`docs/knowledge/`)
 
+> Boundary note: the "Hand-edit anything under `docs/`" rule above applies to
+> the generator-produced module KB (`docs/index.md`, `docs/architecture.md`,
+> `docs/modules/*`). `docs/knowledge/` is produced separately by the
+> ohos-kb-build workflow (source-verified, anchored to the base commit noted at
+> the top of `docs/knowledge/architecture.md`); it is updated by re-running
+> that workflow plus human review, not via the docs/ generator.
+
 A six-part knowledge base generated from this repo's source lives under `docs/knowledge/` (Chinese). It documents current code reality (verified paths, symbols, and limits) and is kept separate from the `docs/` module KB above.
 
 | Question | Read first |
