@@ -2,7 +2,7 @@
 
 ## 并发模型
 
-- **禁止**在服务端代码（`standard/`、`common/`、`modules/`）创建线程或做长阻塞调用，采用 loop_event 任务（timer/watcher/async task，复用 init 仓 loopevent，`LE_*` API）。`StartSpawnService` 会执行 `CheckSingleThread()`（`standard/appspawn_service.c:2024-2065`）：遍历 `/proc/self/task`，线程数 >1 即 `APPSPAWN_LOGF` + `abort()`。依据：fork/setuid 序列在多线程进程内不安全，历史缺陷均源于此。
+- **禁止**在服务端代码（`standard/`、`common/`、`modules/`）创建线程或做长阻塞调用，采用 loop_event 任务（timer/watcher/async task，复用 init 仓 loopevent，`LE_*` API）。`StartSpawnService` 会执行 `CheckSingleThread(serviceName)`（`standard/appspawn_service.c`）：遍历 `/proc/self/task`，线程数 >1 时 `APPSPAWN_LOGF` 打印各线程 comm 清单并经 `ReportMultiThreadEvent` 上报关键事件（08895f67 起不再 `abort()`；生成基线 6257d235 上为直接 abort）。依据：fork/setuid 序列在多线程进程内不安全，历史缺陷均源于此。
 - **禁止**在客户端并发使用同一 `ReqMsgHandle`（非线程安全，`interfaces/innerkits/include/appspawn.h:30-45` 注释），采用"一线程一个 handle"或外部加锁；客户端库自身的实例表（`g_mutex`）与消息管理器（`AppSpawnReqMsgMgr.mutex`）已线程安全，不要另造锁绕开。
 
 ## IPC 与消息
@@ -31,7 +31,7 @@
 - **禁止**使用裸 libc 内存/格式化函数，采用 `securec.h`（bounds_checking_function）的 `sprintf_s/memcpy_s` 等；全仓约定（C/C++ 混合）。
 - **禁止**直接调用 `printf`/`HiLog` 原生接口，采用 `APPSPAWN_LOGI/LOGE/LOGV/LOGW/LOGF` 与 `APPSPAWN_CHECK(cond, recovery, fmt, ...)`（`util/include/appspawn_utils.h`）；格式串必须带 `%{public}s`/`%{public}d` 隐私标记，裸 `%s` 会被 CI 拦截。`APPSPAWN_CHECK` 第二参数是恢复动作，不得留空导致错误后继续执行。
 - **禁止**自造裸错误码数字，采用 `DECLARE_APPSPAWN_ERRORCODE(module, submodule, error)` 打包（`util/include/appspawn_error.h`：子系统 39 左移 21 位 + 模块 4bit 左移 16 位 + 子模块 4bit 左移 12 位 + 错误 12bit）；HiSysEvent 错误码用 `ERR_APPSPAWN_BASE`/`ERR_INIT_BASE` 基址枚举。
-- **禁止**修改 `appspawn.gni` 中 `declare_args` 的仓内默认值：特性开关（24 个，如 `appspawn_support_prefork`、`appspawn_enable_spm`、`appspawn_custom_sandbox`）由产品配置层赋值。
+- **禁止**修改 `appspawn.gni` 中 `declare_args` 的仓内默认值：特性开关（25 个，如 `appspawn_support_prefork`、`appspawn_enable_spm`、`appspawn_custom_sandbox`、`appspawn_support_subspawn`）由产品配置层赋值。
 - 新文件必须带 Apache-2.0 版权头（从现有文件拷贝）。
 
 ## 测试与验证

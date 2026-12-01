@@ -10,7 +10,7 @@ appspawn 部件核心业务实体的完整知识定义，涵盖静态概念、�
 | 实体名称 | 孕化请求消息（AppSpawnMsgNode，TLV 编码） |
 | 实体定义 | 客户端对 appspawn 的一次请求的完整载体：定长头 + 标准 TLV（按类型索引）+ 扩展 TLV（按名追加）+ 可选附带 fd；服务端解码后成为本次孵化的全部输入事实 |
 | 核心特征 | 头 `AppSpawnMsg`（`modules/module_engine/include/appspawn_msg.h:135-142`，pack(4)）：`magic=APPSPAWN_MSG_MAGIC(0xEF201234)`、`msgType`、`msgLen`、`msgId`、`tlvCount`、`processName[256]`。标准 TLV 类型（`AppSpawnMsgTlvType`）：TLV_BUNDLE_INFO/MSG_FLAGS/DAC_INFO/DOMAIN_INFO/OWNER_INFO/ACCESS_TOKEN_INFO/PERMISSION/INTERNET_INFO/RENDER_TERMINATION_INFO/CHECK_POINT_INFO；扩展 TLV 名 23 种（"render-cmd"、"AppEnv"、"HspList"、"Overlay"、"ptyName"、"uid" 等，`interfaces/innerkits/include/appspawn.h:307-329`） |
-| 类型/分类 | 消息类型 `AppSpawnMsgType` 共 16 种有效消息（`appspawn.h:115-133`，另有哨兵 `MAX_TYPE_INVALID`）：MSG_APP_SPAWN、MSG_SPAWN_NATIVE_PROCESS、MSG_GET_RENDER_TERMINATION_STATUS、MSG_DUMP、MSG_BEGET_CMD、MSG_BEGET_SPAWNTIME、MSG_UPDATE_MOUNT_POINTS、MSG_RESTART_SPAWNER、MSG_DEVICE_DEBUG、MSG_UNINSTALL_DEBUG_HAP、MSG_LOCK_STATUS、MSG_OBSERVE_PROCESS_SIGNAL_STATUS、MSG_LOAD_WEBLIB_IN_APPSPAWN、MSG_UNLOAD_WEBLIB_IN_APPSPAWN、MSG_SPAWN_IMAGE_PROCESS、MSG_SPAWN_WORKER_PROCESS（全覆盖，无遗漏）|
+| 类型/分类 | 消息类型 `AppSpawnMsgType` 共 19 种有效消息（`appspawn.h` 的 `AppSpawnMsgType`，另有哨兵 `MAX_TYPE_INVALID`；08895f67 基线，较生成基线新增 MSG_SPAWN_SERVICE_BIN/MSG_SUBSPAWN_CREATE/MSG_SUBSPAWN_SHUTDOWN）：MSG_APP_SPAWN、MSG_SPAWN_NATIVE_PROCESS、MSG_GET_RENDER_TERMINATION_STATUS、MSG_DUMP、MSG_BEGET_CMD、MSG_BEGET_SPAWNTIME、MSG_UPDATE_MOUNT_POINTS、MSG_RESTART_SPAWNER、MSG_DEVICE_DEBUG、MSG_UNINSTALL_DEBUG_HAP、MSG_LOCK_STATUS、MSG_OBSERVE_PROCESS_SIGNAL_STATUS、MSG_LOAD_WEBLIB_IN_APPSPAWN、MSG_UNLOAD_WEBLIB_IN_APPSPAWN、MSG_SPAWN_IMAGE_PROCESS、MSG_SPAWN_WORKER_PROCESS、MSG_SPAWN_SERVICE_BIN、MSG_SUBSPAWN_CREATE、MSG_SUBSPAWN_SHUTDOWN（按 08895f67 全覆盖，无遗漏）|
 
 ### 上下文与场景
 | 子维度 | 内容 |
@@ -77,7 +77,7 @@ appspawn 部件核心业务实体的完整知识定义，涵盖静态概念、�
 ### 实体概念
 | 子维度 | 内容 |
 |---|---|
-| 实体名称 | 已孵化进程记录（AppSpawnedProcess；`AppSpawnedProcessInfo` 仅为 test/mock 中的别名，生产代码类型名为 AppSpawnedProcess） |
+| 实体名称 | 已孵化进程记录（AppSpawnedProcess；`AppSpawnedProcessInfo` 是 `appspawn_hook.h:38` 为 hook ABI 定义的别名，`ProcessChangeHook` 签名与 modulemgr 接口使用该名，test/mock 亦沿用；生产结构体类型名为 AppSpawnedProcess） |
 | 实体定义 | 孵化成功后服务端维护的子进程台账：pid、进程名、uid/tokenId（SPM 清理用）、kill 原因等；是死亡通知、cgroup 管理、dump、devicedebug kill 的检索对象 |
 | 核心特征 | 按 pid 有序插入 `appQueue`（`AddSpawnedProcess`，`standard/appspawn_appmgr.c:155-181`）；nweb 死亡进程移入 `diedQueue`（上限 `MAX_DIED_PROCESS_COUNT=5`，淘汰最旧）供终止状态查询；含 `spmRefAdded` 位图 |
 | 类型/分类 | 普通应用记录与渲染进程记录（后者有 diedQueue 二段生命周期） |
@@ -104,7 +104,7 @@ appspawn 部件核心业务实体的完整知识定义，涵盖静态概念、�
 ### 代码与符号
 | 子维度 | 内容 |
 |---|---|
-| 核心类 | `AppSpawnedProcess`（`standard/appspawn_manager.h:131`，含 spmRefAdded；`AppSpawnedProcessInfo` 仅是 test/mock 别名） |
+| 核心类 | `AppSpawnedProcess`（`standard/appspawn_manager.h:131`，含 spmRefAdded；`AppSpawnedProcessInfo` 是 appspawn_hook.h 的 hook ABI 别名） |
 | 核心方法 | `AddSpawnedProcess/GetSpawnedProcess/GetSpawnedProcessByName/TerminateSpawnedProcess/KillAndWaitStatus/ProcessTerminationStatusMsg`（`standard/appspawn_appmgr.c`）；`HandleDiedPid/ProcessSignal/StopAppSpawn`（`standard/appspawn_service.c`） |
 
 ## prefork 预留进程（apppool）

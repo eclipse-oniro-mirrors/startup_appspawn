@@ -19,7 +19,7 @@ appspawn 部件核心技术框架和机制的知识定义，涵盖价值认知�
 ### 使用方式（Usage）
 | 子维度 | 内容 |
 |---|---|
-| 核心 API | 客户端（`interfaces/innerkits/include/appspawn.h`，31 个导出符号由 `libappspawn_client.versionscript` 限定）：`AppSpawnClientInit/Destroy/SendMsg`、`AppSpawnReqMsgCreate/Free`、`AppSpawnReqMsgSetBundleInfo/SetAppFlag/SetAppDacInfo/SetAppDomainInfo/SetAppAccessToken/SetAppOwnerId/SetAppInternetPermissionInfo/AddPermission/AddExtInfo/AddStringInfo/AddFd/SetCheckpointInfo`；扩展 TLV 名宏（"render-cmd"、"AppEnv"、"HspList"、"ptyName" 等 23 个） |
+| 核心 API | 客户端（`interfaces/innerkits/include/appspawn.h`，34 个导出符号由 `libappspawn_client.versionscript` 限定）：`AppSpawnClientInit/Destroy/SendMsg`、`AppSpawnReqMsgCreate/Free`、`AppSpawnReqMsgSetBundleInfo/SetAppFlag/SetAppDacInfo/SetAppDomainInfo/SetAppAccessToken/SetAppOwnerId/SetAppInternetPermissionInfo/AddPermission/AddExtInfo/AddStringInfo/AddFd/SetCheckpointInfo`；扩展 TLV 名宏（"render-cmd"、"AppEnv"、"HspList"、"ptyName" 等 23 个） |
 
 ### 代码关联（Code）
 | 子维度 | 内容 |
@@ -344,7 +344,7 @@ appspawn 部件核心技术框架和机制的知识定义，涵盖价值认知�
 | 子维度 | 内容 |
 |---|---|
 | 核心机制 | 编译（`standard/BUILD.gn`）：5 个 target 共享同一组源文件（appspawn_server.c/appspawn_appmgr.c/appspawn_fd_manager.c/appspawn_kickdog.c/appspawn_main.c/appspawn_msgmgr.c/appspawn_service.c + appspawn_trace.cpp + modules/modulemgr/appspawn_modulemgr.c），仅 define 不同：appspawn（无宏，含 APPSPAWN_SUPPORT_PREFORK/HISYSEVENT/CODE_SIGNATURE/WITH_SELINUX）、nwebspawn（NWEB_SPAWN）、nativespawn（NATIVE_SPAWN）、cjappspawn（CJAPP_SPAWN）、hybridspawn（HYBRID_SPAWN）；全部启用 CFI 与 pac_ret，导出面经 `libappspawn_stub_versionscript` 限定；另有 `appspawn_helper`（APPSPAWN_HELPER 共享库）与 `pid_ns_init`。运行期（`standard/appspawn_main.c:31-45`）：`g_appSpawnStartArgTemplate`（CJAPP 用 `g_appCJSpawnStartArgTemplate`）把 serverName 映射为 `{mode, moduleType, socketName, serverName, initArg}`（如 "app_cold"→MODE_FOR_APP_COLD_RUN/冷启动 initArg=0 需 argc≥10）；`main`（:101-165）取 `argv[MODE_VALUE_INDEX=2]` 查表（`GetAppSpawnStartArg`），编译宏决定默认项 |
-| 关键流程 | 各变体 init 配置：appspawn.cfg（boot 拉起、critical [1,4,240]）、nwebspawn.cfg（条件启动：bootevent.boot.completed / web 引擎安装后 reset）、nativespawn.cfg/cjappspawn.cfg（ondemand，`-mode appspawn`）、hybridspawn.cfg（ondemand + `persist.appspawn.hybridspawn.unified` 控制）、appspawndf.cfg（DF 变体：复用 appspawn 二进制 + LD_PRELOAD libdfmalloc2，socket AppSpawndf，客户端 `AppSpawnClientSendMsgDfControl` 白名单分流） |
+| 关键流程 | 各变体 init 配置：appspawn.cfg（boot 拉起、critical [1,4,240]）、nwebspawn.cfg（条件启动：bootevent.boot.completed / web 引擎安装后 reset）、nativespawn.cfg/cjappspawn.cfg（ondemand，`-mode appspawn`）、hybridspawn.cfg（ondemand：`persist.appspawn.hybridspawn.enable=true` 且 `persist.appspawn.hybridspawn.unified=false` 时启动，stop 条件为 `enable=false`；`unified` 仅被 ace_adapter 用于预载语言选择，不门控 cfg）、appspawndf.cfg（DF 变体：复用 appspawn 二进制 + LD_PRELOAD libdfmalloc2，socket AppSpawndf，客户端 `AppSpawnClientSendMsgDfControl` 白名单分流） |
 
 ### 使用方式（Usage）
 | 子维度 | 内容 |
