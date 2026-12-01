@@ -123,6 +123,13 @@ void __attribute__((weak)) SetAgentIdFromMsg(const AppSpawningCtx *property)
     return;
 }
 
+void __attribute__((weak)) SetProductivityFlagFromMsg(const AppSpawningCtx *property)
+{
+    APPSPAWN_LOGV("SetProductivityFlagFromMsg is not implemented (weak stub), "
+        "productivity flag is NOT written to kernel");
+    return;
+}
+
 int __attribute__((weak)) SetAppUid(uint32_t appUid)
 {
     APPSPAWN_LOGV("SetAppUid called (weak implementation)");
@@ -705,6 +712,22 @@ APPSPAWN_STATIC int SetAppAgentId(AppSpawnMgr *content, AppSpawningCtx *property
     return 0;
 }
 
+APPSPAWN_STATIC int SetAppProductivityFlag(AppSpawnMgr *content, AppSpawningCtx *property)
+{
+    if (!IsNoShareFsEnable()) {
+        return 0;
+    }
+    if (!IsAppSpawnMode(content)) {
+        return 0;
+    }
+    // The subspawn instance create path execs the subspawn server, not the app process.
+    if (IsSubspawnInstanceCreate(content, property)) {
+        return 0;
+    }
+    SetProductivityFlagFromMsg(property);
+    return 0;
+}
+
 #ifndef APPSPAWN_CHANGE_SCHED_ENABLE
 typedef struct TaskConfig {
     pid_t pid;
@@ -988,6 +1011,9 @@ static int SpawnSetProperties(AppSpawnMgr *content, AppSpawningCtx *property)
     APPSPAWN_CHECK_ONLY_EXPER(ret == 0, return ret);
 
     ret = SetAppAgentId(content, property);
+    APPSPAWN_CHECK_ONLY_EXPER(ret == 0, return ret);
+
+    ret = SetAppProductivityFlag(content, property);
     APPSPAWN_CHECK_ONLY_EXPER(ret == 0, return ret);
 
     ret = SetFileDescriptors(content, property);

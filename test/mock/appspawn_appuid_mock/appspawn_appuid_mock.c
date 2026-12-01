@@ -337,7 +337,9 @@ int AppUidIoctlStub(int fd, unsigned long request, ...)
     unsigned long setAppUid = AppUidMockEncodeIoctl(1, APPUID_HM_SET_APPUID);
     unsigned long getAppUid = AppUidMockEncodeIoctl(0, APPUID_HM_GET_APPUID);
     unsigned long setUserId = AppUidMockEncodeIoctl(1, APPUID_HM_SET_USERID);
-    if (request == setAppUid || request == setUserId || request == getAppUid) {
+    unsigned long setProductivityFlag = AppUidMockEncodeIoctl(1, APPUID_HM_SET_PRODUCTIVITY_FLAG);
+    if (request == setAppUid || request == setUserId || request == getAppUid ||
+        request == setProductivityFlag) {
         va_list args;
         va_start(args, request);
         uint32_t *value = va_arg(args, uint32_t *);
