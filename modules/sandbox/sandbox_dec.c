@@ -34,7 +34,8 @@ static const char *g_decConstraintDir[] = {
     "/mnt/data/fuse",
     "/mnt/debug",
     "/storage/userExternal",
-    "/storage/ANCO_APP_DATA"
+    "/storage/ANCO_APP_DATA",
+    "/storage/DVR"
 };
 
 static const char *g_decForcedPrefix[] = {

@@ -687,7 +687,7 @@ HWTEST_F(SandboxDecTest, SandboxDec_SetDecPolicyInfos_NullPath_001, TestSize.Lev
 
 /**
  * @tc.name: SandboxDec_SetDenyConstraintDirs_Normal_001
- * @tc.desc: Verify SetDenyConstraintDirs delivers 8 constraint dirs in 1 batch
+ * @tc.desc: Verify SetDenyConstraintDirs delivers 9 constraint dirs in 2 batches
  * @tc.type: FUNC
  */
 HWTEST_F(SandboxDecTest, SandboxDec_SetDenyConstraintDirs_Normal_001, TestSize.Level1)
@@ -695,9 +695,10 @@ HWTEST_F(SandboxDecTest, SandboxDec_SetDenyConstraintDirs_Normal_001, TestSize.L
     g_mockIoctlCallCount = 0;
     int ret = SetDenyConstraintDirs(nullptr);
     EXPECT_EQ(ret, 0);
-    EXPECT_EQ(g_mockIoctlCallCount, 1);
-    // g_decConstraintDir has exactly KERNEL_BATCH_SIZE entries: no end>size clip, full batch
+    EXPECT_EQ(g_mockIoctlCallCount, 2);
+    // batch0 is a full KERNEL_BATCH_SIZE, batch1 is the remainder after end>size clip
     EXPECT_EQ(g_ioctlPathNums[0], KERNEL_BATCH_SIZE);
+    EXPECT_EQ(g_ioctlPathNums[1], 1);
     EXPECT_NE(MOCK_OPEN_PATH, nullptr);
 }
 
@@ -732,7 +733,8 @@ HWTEST_F(SandboxDecTest, SandboxDec_SetDenyConstraintDirs_IoctlFail_001, TestSiz
 
     int ret = SetDenyConstraintDirs(nullptr);
     EXPECT_EQ(ret, 0);
-    EXPECT_EQ(g_mockIoctlCallCount, 1);
+    // ioctl failure uses continue, so both batches of the 9 dirs are still attempted
+    EXPECT_EQ(g_mockIoctlCallCount, 2);
 }
 
 // ==================== TC124: SetForcedPrefixDirs normal ====================
@@ -1027,7 +1029,8 @@ HWTEST_F(SandboxDecTest, SandboxDec_SetDenyConstraintDirs_IoctlSuccess_001, Test
     int ret = SetDenyConstraintDirs(nullptr);
 
     EXPECT_EQ(ret, 0);
-    EXPECT_EQ(g_mockIoctlCallCount, 1);
+    // 9 constraint dirs span 2 batches; success path still issues one ioctl per batch
+    EXPECT_EQ(g_mockIoctlCallCount, 2);
     EXPECT_NE(g_lastIoctlReq, 0UL);
 }
 
