@@ -396,7 +396,7 @@ APPSPAWN_INLINE bool IsDaemonBinProperty(const AppSpawningCtx *property)
 {
     APPSPAWN_CHECK(property != NULL && property->message != NULL,
         return false, "Invalid property for daemon bin check");
-    APPSPAWN_CHECK(IsNoShareFsEnable(), return false, "Current platform not support daemon");
+    APPSPAWN_CHECK_ONLY_EXPER(IsNoShareFsEnable(), return false);
     return IsDaemonBinMsg(property->message);
 }
 

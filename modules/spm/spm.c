@@ -247,7 +247,7 @@ APPSPAWN_STATIC int CollectDacInfoFromSPM(const AppSpawnMgr *mgr, const AppSpawn
     dacInfo->uid = spmData->uid;
     // will add dacInfo->appUid = spmData->appUid after spmData porting appUid
 
-    APPSPAWN_LOGI("CollectDacInfoFromSPM: uid=%{public}u, gid=%{public}u, gidCount=%{public}u",
+    APPSPAWN_LOGV("CollectDacInfoFromSPM: uid=%{public}u, gid=%{public}u, gidCount=%{public}u",
         dacInfo->uid, dacInfo->gid, dacInfo->gidCount);
     int ret = AddStandardTlv(head, TLV_DAC_INFO, data, dataLen);
     APPSPAWN_CHECK(ret == 0, free(data); return -1, "Failed to add DAC_INFO TLV");
@@ -290,7 +290,7 @@ static int ComputePermissionFlags(const AppSpawnMgr *mgr,
     ret = GetSpawnFlagIndexesFromPermissionBitmap(permQueue, perms, flagIndexes, *maxCount);
     APPSPAWN_CHECK(ret == 0, return -1, "Failed to get spawn flag indexes");
 
-    APPSPAWN_LOGI("ComputePermissionFlags: queueLen=%{public}u, maxCount=%{public}u",
+    APPSPAWN_LOGV("ComputePermissionFlags: queueLen=%{public}u, maxCount=%{public}u",
                   queueLen, *maxCount);
     return 0;
 }
@@ -366,7 +366,7 @@ APPSPAWN_STATIC int CollectBundleInfoFromSPM(const AppSpawnMsgNode *oldMsg,
     int ret = memcpy_s(bundleName, dataLen - sizeof(AppSpawnMsgBundleInfo), spmData->name.buf, nameLen);
     APPSPAWN_CHECK(ret == 0, free(data); return -1, "Failed to copy bundle name");
 
-    APPSPAWN_LOGI("CollectBundleInfoFromSPM: index=%{public}u", bundleInfo->bundleIndex);
+    APPSPAWN_LOGV("CollectBundleInfoFromSPM: index=%{public}u", bundleInfo->bundleIndex);
     ret = AddStandardTlv(head, TLV_BUNDLE_INFO, data, dataLen);
     APPSPAWN_CHECK(ret == 0, free(data); return -1, "Failed to add BUNDLE_INFO TLV");
 
@@ -413,7 +413,7 @@ APPSPAWN_STATIC int CollectDomainInfoFromSPM(const AppSpawnMsgNode *oldMsg,
     int cpRet = memcpy_s(apl, aplLen + 1, aplStr, aplLen);
     APPSPAWN_CHECK(cpRet == 0, free(data); return -1, "Failed to copy apl string");
 
-    APPSPAWN_LOGI("CollectDomainInfoFromSPM: apl=%{public}s", apl);
+    APPSPAWN_LOGV("CollectDomainInfoFromSPM: apl=%{public}s", apl);
     int ret = AddStandardTlv(head, TLV_DOMAIN_INFO, data, dataLen);
     APPSPAWN_CHECK(ret == 0, free(data); return -1, "Failed to add DOMAIN_INFO TLV");
 
@@ -450,7 +450,7 @@ APPSPAWN_STATIC int CollectOwnerInfoFromSPM(const SpmData *spmData, ListNode *he
     int cpRet = memcpy_s(ownerId, ownerIdLen, ownerIdStr, strlen(ownerIdStr));
     APPSPAWN_CHECK(cpRet == 0, free(data); return -1, "Failed to copy ownerId string");
 
-    APPSPAWN_LOGI("CollectOwnerInfoFromSPM: ownerid=%{public}s", ownerIdStr);
+    APPSPAWN_LOGV("CollectOwnerInfoFromSPM: ownerid=%{public}s", ownerIdStr);
     ret = AddStandardTlv(head, TLV_OWNER_INFO, data, dataLen);
     APPSPAWN_CHECK(ret == 0, free(data); return -1, "Failed to add OWNER_INFO TLV");
 
@@ -477,7 +477,7 @@ static int CollectXpmIdTypeFromSPM(const SpmData *spmData, ListNode *head)
 
     *((uint32_t *)data) = spmData->idType;
 
-    APPSPAWN_LOGI("CollectXpmIdTypeFromSPM: idType=%{public}u", spmData->idType);
+    APPSPAWN_LOGV("CollectXpmIdTypeFromSPM: idType=%{public}u", spmData->idType);
     int ret = AddExtTlv(head, MSG_EXT_NAME_XPM_ID_TYPE, 0, data, dataLen);
     APPSPAWN_CHECK(ret == 0, free(data); return -1, "Failed to add XPM_ID_TYPE TLV");
 
@@ -513,7 +513,7 @@ APPSPAWN_STATIC int ValidateSpmDataConsistency(const SpmData *spmData,
         return SPM_ERROR_TOKENID_ATTR_MISMATCH;  // Abort spawn: tokenidAttr mismatch is a critical security error
     }
 
-    APPSPAWN_LOGI("ValidateSpmDataConsistency: TokenidAttr match: 0x%{public}x", tokenidattrFromMsg);
+    APPSPAWN_LOGV("ValidateSpmDataConsistency: TokenidAttr match: 0x%{public}x", tokenidattrFromMsg);
 
     // 2. Validate UID consistency between original message and SPM data
     // - For normal processes: UID must be consistent (security check)
@@ -692,7 +692,7 @@ static int BuildJITPermissionsJson(const SpmData *spmData, char **jsonOut,
     *jsonOut = json;
     *jsonLen = (uint32_t)strlen(json);
 
-    APPSPAWN_LOGI("BuildJITPermissionsJson: built JSON with %{public}u permissions, len=%{public}u",
+    APPSPAWN_LOGV("BuildJITPermissionsJson: built JSON with %{public}u permissions, len=%{public}u",
                   kernelCount, *jsonLen);
     return 0;
 }
@@ -767,7 +767,7 @@ APPSPAWN_STATIC int RebuildDistributionTypeTlv(uint32_t distributionType, ListNo
     int cpRet = memcpy_s(data, allocLen, distStr, distLen);
     APPSPAWN_CHECK(cpRet == 0, free(data); return -1, "Failed to copy distribution string");
 
-    APPSPAWN_LOGI("RebuildDistributionTypeTlv: Rebuilt: %{public}s", distStr);
+    APPSPAWN_LOGV("RebuildDistributionTypeTlv: Rebuilt: %{public}s", distStr);
     int ret = AddExtTlv(head, MSG_EXT_NAME_APP_DISTRIBUTION_TYPE, DATA_TYPE_STRING, data, distLen);
     APPSPAWN_CHECK(ret == 0, free(data); return -1,
                   "Failed to add APP_DISTRIBUTION_TYPE TLV");
@@ -1034,7 +1034,7 @@ static int WriteTlvsToNewMsg(const AppSpawnMsgNode *oldMsg,
         }
     }
 
-    APPSPAWN_LOGI("WriteTlvsToNewMsg: Extended TLV count=%{public}d, exact buffer size=%{public}u",
+    APPSPAWN_LOGV("WriteTlvsToNewMsg: Extended TLV count=%{public}d, exact buffer size=%{public}u",
                   extTlvCount, exactBufSize);
 
     // 2. Create new message
@@ -1102,7 +1102,7 @@ static void BuildAndReplaceMessage(AppSpawnMsgNode *oldMsg,
                    "BuildAndReplaceMessage: Failed to collect TLVs (ret=%{public}d), using original message", ret);
 
     int entryCount = OH_ListGetCnt(&entryList);
-    APPSPAWN_LOGI("BuildAndReplaceMessage: Phase 1 complete, collected %{public}d TLV entries", entryCount);
+    APPSPAWN_LOGV("BuildAndReplaceMessage: Phase 1 complete, collected %{public}d TLV entries", entryCount);
 
     // Write new message
     AppSpawnMsgNode *newMsg = NULL;
@@ -1149,7 +1149,7 @@ APPSPAWN_STATIC int RebuildMessageFromSPM(const AppSpawnMgr *mgr, AppSpawningCtx
         "Invalid parameters is null");
 
     AppSpawnMsgNode *oldMsg = ctx->message;
-    APPSPAWN_LOGI("RebuildMessageFromSPM: Rebuilding message for %{public}s, msgId=%{public}u",
+    APPSPAWN_LOGV("RebuildMessageFromSPM: Rebuilding message for %{public}s, msgId=%{public}u",
         oldMsg->msgHeader.processName, oldMsg->msgHeader.msgId);
 
     // 1. Get tokenid, process UID and appUid from the original message
@@ -1199,7 +1199,7 @@ int OnMessageRebuildFromSPM(AppSpawnMgr *mgr, AppSpawningCtx *ctx)
     }
 
     if (IsSubSpawnMode(mgr)) {
-        APPSPAWN_LOGI("OnMessageRebuildFromSPM: subspawn mode do not support");
+        APPSPAWN_LOGV("OnMessageRebuildFromSPM: subspawn mode do not support");
         return 0;
     }
 

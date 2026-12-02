@@ -89,7 +89,7 @@ int32_t GetSpawnFlagIndexesFromPermissionBitmap(const SandboxQueue *queue,
         node = node->next;
     }
 
-    APPSPAWN_LOGI("GetSpawnFlagIndexesFromPermissionBitmap: %{public}u granted permissions, maxWords=%{public}u",
+    APPSPAWN_LOGV("GetSpawnFlagIndexesFromPermissionBitmap: %{public}u granted permissions, maxWords=%{public}u",
                   grantedCount, maxWords);
     return 0;
 }

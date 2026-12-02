@@ -160,7 +160,7 @@ uint32_t CleanupSpawningFdsByPid(AppSpawnMgr *mgr, pid_t pid)
             CloseSpawnFds(spawnFds);
             OH_ListRemove(&spawnFds->node);
             OH_ListInit(&spawnFds->node);
-            APPSPAWN_LOGI("CleanupSpawningFdsByPid type=%{public}d pid=%{public}d", spawnFds->type, spawnFds->pid);
+            APPSPAWN_LOGV("CleanupSpawningFdsByPid type=%{public}d pid=%{public}d", spawnFds->type, spawnFds->pid);
             free(spawnFds);
             cleanedCount++;
         }
