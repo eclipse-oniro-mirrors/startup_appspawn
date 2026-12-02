@@ -80,6 +80,9 @@ typedef enum TagAppSpawnHookStage {
     STAGE_CHILD_PRE_RELY,
     STAGE_CHILD_POST_RELY,
     STAGE_CHILD_PRE_RUN,
+    // Dedicated instance creation stages; keep existing stage values stable.
+    STAGE_CREATE_SUBSPAWN_PRE_FORK,
+    STAGE_CREATE_SUBSPAWN_EXECUTE,
     STAGE_MAX
 } AppSpawnHookStage;
 
@@ -152,6 +155,13 @@ __attribute__((always_inline)) inline int AddPreloadHook(int prio, ServerStageHo
 int AddAppSpawnHook(AppSpawnHookStage stage, int prio, AppSpawnHook hook);
 
 /**
+ * @brief Execute application hooks in a stage using hookmgr execution flags.
+ *
+ * @return The hook error on failure; an unregistered stage is treated as success.
+ */
+int AppSpawnHookExecute(AppSpawnHookStage stage, uint32_t flags, AppSpawnContent *content, AppSpawnClient *client);
+
+/**
  * @brief 添加业务进程处理函数
  *
  * @param stage 阶段信息
@@ -160,6 +170,10 @@ int AddAppSpawnHook(AppSpawnHookStage stage, int prio, AppSpawnHook hook);
  * @return int
  */
 int AddProcessMgrHook(AppSpawnHookStage stage, int prio, ProcessChangeHook hook);
+
+// Executes lifecycle hooks synchronously. The caller retains the populated process information.
+int ProcessMgrHookExecute(AppSpawnHookStage stage,
+    const AppSpawnContent *content, const AppSpawnedProcessInfo *appInfo);
 
 typedef int (*ChildLoop)(AppSpawnContent *content, AppSpawnClient *client);
 /**
@@ -183,34 +197,6 @@ __attribute__((always_inline)) inline int CreateSandboxDir(const char *path, mod
 {
     return MakeDirRec(path, mode, 1);
 }
-
-// 扩展变量
-typedef struct TagSandboxContext SandboxContext;
-typedef struct TagVarExtraData VarExtraData;
-typedef int (*ReplaceVarHandler)(const SandboxContext *context,
-    const char *buffer, uint32_t bufferLen, uint32_t *realLen, const VarExtraData *extraData);
-/**
- * @brief 注册变量替换处理函数
- *
- * @param name 变量名
- * @param handler 处理函数
- * @return int
- */
-int AddVariableReplaceHandler(const char *name, ReplaceVarHandler handler);
-
-typedef struct TagAppSpawnSandboxCfg AppSpawnSandboxCfg;
-typedef int (*ProcessExpandSandboxCfg)(const SandboxContext *context,
-    const AppSpawnSandboxCfg *appSandbox, const char *name);
-#define EXPAND_CFG_HANDLER_PRIO_START 3
-
-/**
- * @brief 注册扩展属性处理函数
- *
- * @param name 扩展变量名
- * @param handleExpandCfg  处理函数
- * @return int
- */
-int RegisterExpandSandboxCfgHandler(const char *name, int prio, ProcessExpandSandboxCfg handleExpandCfg);
 
 #ifndef MODULE_DESTRUCTOR
 #define MODULE_CONSTRUCTOR(void) static void _init(void) __attribute__((constructor)); static void _init(void)

@@ -10,7 +10,7 @@ appspawn 部件核心业务实体的完整知识定义，涵盖静态概念、�
 | 实体名称 | 孕化请求消息（AppSpawnMsgNode，TLV 编码） |
 | 实体定义 | 客户端对 appspawn 的一次请求的完整载体：定长头 + 标准 TLV（按类型索引）+ 扩展 TLV（按名追加）+ 可选附带 fd；服务端解码后成为本次孵化的全部输入事实 |
 | 核心特征 | 头 `AppSpawnMsg`（`modules/module_engine/include/appspawn_msg.h:135-142`，pack(4)）：`magic=APPSPAWN_MSG_MAGIC(0xEF201234)`、`msgType`、`msgLen`、`msgId`、`tlvCount`、`processName[256]`。标准 TLV 类型（`AppSpawnMsgTlvType`）：TLV_BUNDLE_INFO/MSG_FLAGS/DAC_INFO/DOMAIN_INFO/OWNER_INFO/ACCESS_TOKEN_INFO/PERMISSION/INTERNET_INFO/RENDER_TERMINATION_INFO/CHECK_POINT_INFO；扩展 TLV 名 23 种（"render-cmd"、"AppEnv"、"HspList"、"Overlay"、"ptyName"、"uid" 等，`interfaces/innerkits/include/appspawn.h:307-329`） |
-| 类型/分类 | 消息类型 `AppSpawnMsgType` 17 种（`appspawn.h:115-133`）：MSG_APP_SPAWN、MSG_SPAWN_NATIVE_PROCESS、MSG_GET_RENDER_TERMINATION_STATUS、MSG_DUMP、MSG_BEGET_CMD、MSG_DEVICE_DEBUG、MSG_UNINSTALL_DEBUG_HAP、MSG_LOCK_STATUS、MSG_OBSERVE_PROCESS_SIGNAL_STATUS、MSG_LOAD/UNLOAD_WEBLIB_IN_APPSPAWN、MSG_SPAWN_IMAGE_PROCESS、MSG_SPAWN_WORKER_PROCESS 等 |
+| 类型/分类 | 消息类型 `AppSpawnMsgType` 共 19 种有效消息（`appspawn.h` 的 `AppSpawnMsgType`，另有哨兵 `MAX_TYPE_INVALID`；08895f67 基线，较生成基线新增 MSG_SPAWN_SERVICE_BIN/MSG_SUBSPAWN_CREATE/MSG_SUBSPAWN_SHUTDOWN）：MSG_APP_SPAWN、MSG_SPAWN_NATIVE_PROCESS、MSG_GET_RENDER_TERMINATION_STATUS、MSG_DUMP、MSG_BEGET_CMD、MSG_BEGET_SPAWNTIME、MSG_UPDATE_MOUNT_POINTS、MSG_RESTART_SPAWNER、MSG_DEVICE_DEBUG、MSG_UNINSTALL_DEBUG_HAP、MSG_LOCK_STATUS、MSG_OBSERVE_PROCESS_SIGNAL_STATUS、MSG_LOAD_WEBLIB_IN_APPSPAWN、MSG_UNLOAD_WEBLIB_IN_APPSPAWN、MSG_SPAWN_IMAGE_PROCESS、MSG_SPAWN_WORKER_PROCESS、MSG_SPAWN_SERVICE_BIN、MSG_SUBSPAWN_CREATE、MSG_SUBSPAWN_SHUTDOWN（按 08895f67 全覆盖，无遗漏）|
 
 ### 上下文与场景
 | 子维度 | 内容 |
@@ -43,27 +43,27 @@ appspawn 部件核心业务实体的完整知识定义，涵盖静态概念、�
 | 子维度 | 内容 |
 |---|---|
 | 实体名称 | 孕化上下文（AppSpawningCtx） |
-| 实体定义 | 一次孵化请求在服务端的生命周期载体：持有解码后的消息、请求 id、fork 管道与 SPM 引用计数状态，孵化完成后转为 `AppSpawnedProcessInfo` 记录 |
-| 核心特征 | 结构见 `standard/appspawn_manager.h`（含 `requestId`（自增）、消息节点、`spmRefAdded` 位图（`SPM_REF_TOKENID 0x01/SPM_REF_UID 0x02`）、forkCtx 管道）；由 `CreateAppSpawningCtx` 分配并入 `appSpawnQueue` |
+| 实体定义 | 一次孵化请求在服务端的生命周期载体：持有解码后的消息、fork 管道与 SPM 引用计数状态，孵化完成后转为 `AppSpawnedProcess` 记录 |
+| 核心特征 | 结构见 `standard/appspawn_manager.h`（含 `client`（id/flags）、`message` 消息节点、`spmRefAdded` 位图（`SPM_REF_TOKENID 0x01/SPM_REF_UID 0x02`）、`forkCtx` 管道、`isPrefork`/`pid`/`checkPointId` 等字段；无 requestId——其身份由消息头 `msgId`（客户端填充）与服务端连接的 `receiverCtx.nextMsgId` 序号校验）；由 `CreateAppSpawningCtx` 分配并入 `appSpawnQueue` |
 | 类型/分类 | 普通孵化（fork 路径）、prefork 转交（消息经共享内存+pipe 交给 apppool）、cold run（argv+mmap 还原，`GetAppSpawningCtxFromArg`） |
 
 ### 上下文与场景
 | 子维度 | 内容 |
 |---|---|
-| 交互流程 | 创建：`ProcessSpawnReqMsg` 校验后 `CreateAppSpawningCtx`（`standard/appspawn_appmgr.c`）；使用：STAGE_PARENT_MSG_DECODE（SPM 重建+增引用）→ PRE_FORK → 孵化执行（fork/clone 或 prefork 转交）→ POST_FORK → `AddChildWatcher`（结果超时监控：3s/10s，ASAN 60s）；转记录：`NotifyResToParent` 成功后经 `ProcessMgrHookExecute(STAGE_SERVER_APP_ADD)` 生成 `AppSpawnedProcessInfo`；异常：`OnSpawnAbortUpdateRefCount`（STAGE_SERVER_SPAWN_ABORT）递减 SPM 引用并释放 |
+| 交互流程 | 创建：`ProcessSpawnReqMsg` 校验后 `CreateAppSpawningCtx`（`standard/appspawn_appmgr.c`）；使用：STAGE_PARENT_MSG_DECODE（SPM 重建+增引用）→ PRE_FORK → 孵化执行（fork/clone 或 prefork 转交）→ POST_FORK → `AddChildWatcher`（结果超时监控：3s/10s，ASAN 60s）；转记录：`NotifyResToParent` 成功后经 `ProcessMgrHookExecute(STAGE_SERVER_APP_ADD)` 生成 `AppSpawnedProcess`；异常：`OnSpawnAbortUpdateRefCount`（STAGE_SERVER_SPAWN_ABORT）递减 SPM 引用并释放 |
 | 状态流转 | 排队 → 孵化中（hook 链）→ 成功（转 spawned 记录）/失败（回错误 result 给客户端 + SPAWN_ABORT hook 清理 + `AppSpawnEnvClear`） |
 
 ### 规格与约束
 | 子维度 | 内容 |
 |---|---|
-| 业务规则 | SPM 引用位图与实际内核计数必须对称：abort/app-exit 路径只在递减成功后清位（防双重释放）；nweb/isolated 场景额外校验 uid refcount |
+| 业务规则 | SPM 引用位图与实际内核计数必须对称：abort 路径（OnSpawnAbortUpdateRefCount）在递减循环后整体清零位图，app-exit 路径（OnAppExitUpdateRefCount）逐位在递减成功后清除（均防双重释放）；nweb/isolated 场景额外校验 uid refcount |
 | 并发约束 | 全生命周期在服务端单线程内流转；fork 结果经 pipe（O_NONBLOCK）异步回告，超时由 loopevent timer 触发 `WaitChildTimeout`（dump 栈 + kill + APPSPAWN_SPAWN_TIMEOUT） |
 
 ### 知识关联
 | 子维度 | 内容 |
 |---|---|
 | 上层依赖 | `AppSpawnMgr`（`g_appSpawnMgr` 单例，`CreateAppSpawnMgr`）；连接任务（connection） |
-| 下游影响 | `AppSpawnedProcessInfo`（成功后的记录实体）；cgroup/pidns 等模块在 PRE_FORK/POST_FORK hook 消费上下文 |
+| 下游影响 | `AppSpawnedProcess`（成功后的记录实体）；cgroup/pidns 等模块在 PRE_FORK/POST_FORK hook 消费上下文 |
 | 平级关联 | 孵化请求消息（数据源）；`AppSpawnContent`（服务能力面：runAppSpawn/runChildProcessor/coldStartApp 函数指针，`common/appspawn_server.h:98-120`） |
 
 ### 代码与符号
@@ -72,12 +72,12 @@ appspawn 部件核心业务实体的完整知识定义，涵盖静态概念、�
 | 核心类 | `AppSpawningCtx`（`standard/appspawn_manager.h`，含 spmRefAdded）；`AppSpawnContent`（common/appspawn_server.h） |
 | 核心方法 | `CreateAppSpawningCtx/DeleteAppSpawningCtx`（`standard/appspawn_appmgr.c`）；`ProcessSpawnReqMsg`/`RunAppSpawnProcessMsg`/`AddChildWatcher`/`WaitChildTimeout`/`WaitChildDied`（`standard/appspawn_service.c`） |
 
-## 已孵化进程记录（AppSpawnedProcessInfo）
+## 已孵化进程记录（AppSpawnedProcess）
 
 ### 实体概念
 | 子维度 | 内容 |
 |---|---|
-| 实体名称 | 已孵化进程记录（AppSpawnedProcessInfo） |
+| 实体名称 | 已孵化进程记录（AppSpawnedProcess；`AppSpawnedProcessInfo` 是 `appspawn_hook.h:38` 为 hook ABI 定义的别名，`ProcessChangeHook` 签名与 modulemgr 接口使用该名，test/mock 亦沿用；生产结构体类型名为 AppSpawnedProcess） |
 | 实体定义 | 孵化成功后服务端维护的子进程台账：pid、进程名、uid/tokenId（SPM 清理用）、kill 原因等；是死亡通知、cgroup 管理、dump、devicedebug kill 的检索对象 |
 | 核心特征 | 按 pid 有序插入 `appQueue`（`AddSpawnedProcess`，`standard/appspawn_appmgr.c:155-181`）；nweb 死亡进程移入 `diedQueue`（上限 `MAX_DIED_PROCESS_COUNT=5`，淘汰最旧）供终止状态查询；含 `spmRefAdded` 位图 |
 | 类型/分类 | 普通应用记录与渲染进程记录（后者有 diedQueue 二段生命周期） |
@@ -104,7 +104,7 @@ appspawn 部件核心业务实体的完整知识定义，涵盖静态概念、�
 ### 代码与符号
 | 子维度 | 内容 |
 |---|---|
-| 核心类 | `AppSpawnedProcessInfo`（`standard/appspawn_manager.h:126-128`，含 spmRefAdded） |
+| 核心类 | `AppSpawnedProcess`（`standard/appspawn_manager.h:131`，含 spmRefAdded；`AppSpawnedProcessInfo` 是 appspawn_hook.h 的 hook ABI 别名） |
 | 核心方法 | `AddSpawnedProcess/GetSpawnedProcess/GetSpawnedProcessByName/TerminateSpawnedProcess/KillAndWaitStatus/ProcessTerminationStatusMsg`（`standard/appspawn_appmgr.c`）；`HandleDiedPid/ProcessSignal/StopAppSpawn`（`standard/appspawn_service.c`） |
 
 ## prefork 预留进程（apppool）
@@ -169,14 +169,14 @@ appspawn 部件核心业务实体的完整知识定义，涵盖静态概念、�
 | 子维度 | 内容 |
 |---|---|
 | 上层依赖 | `SandboxCore`（全静态类，`sandbox_core.h`）；`LoadAppSandboxConfigCJson` |
-| 下游影响 | 子进程挂载视图；DEC 设备策略；`RegisterExpandSandboxCfgHandler` 扩展段处理器 |
+| 下游影响 | 子进程挂载视图；DEC 设备策略 |
 | 平级关联 | SPM/tokenId（permission 段判权依据）；init 仓 system/chipset 沙箱（概念对照，机制同为 namespace） |
 
 ### 代码与符号
 | 子维度 | 内容 |
 |---|---|
 | 核心类 | `SandboxCore`/`SandboxCommon`（`modules/sandbox/normal/`）；段名/占位符常量（`sandbox_def.h`） |
-| 核心方法 | `LoadAppSandboxConfigCJson/SetAppSandboxProperty/DoAllMntPointsMount/DoAllMntPointsMountNocheck/DoAllSymlinkPointslink/SetCommonAppSandboxProperty/SetPrivateAppSandboxProperty/SetPermissionAppSandboxProperty/InstallDebugSandbox/UninstallDebugSandbox/EnableSandboxNamespace`（`modules/sandbox/normal/sandbox_core.*`、`appspawn_sandbox_manager.cpp`）；DEC：`SetDecWithDir/SetDecPolicyWithPermission/SetDecDenyWithDir`（`sandbox_dec.c`） |
+| 核心方法 | `LoadAppSandboxConfigCJson/SetAppSandboxProperty/DoAllMntPointsMount/DoAllMntPointsMountNocheck/DoAllSymlinkPointslink/SetCommonAppSandboxProperty/SetPrivateAppSandboxProperty/SetPermissionAppSandboxProperty/InstallDebugSandbox/UninstallDebugSandbox/EnableSandboxNamespace`（`modules/sandbox/normal/sandbox_core.*`、`appspawn_sandbox_manager.cpp`）；DEC：`SetDecWithDir/SetDecPolicyWithPermission/SetDecDenyWithDir`（SandboxCore 静态方法，`sandbox_core.cpp`；全局策略函数在 `sandbox_dec.c`） |
 
 ## 客户端连接（AppSpawnClient / 白名单连接）
 

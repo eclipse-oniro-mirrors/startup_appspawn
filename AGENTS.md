@@ -2,6 +2,8 @@
 
 OpenHarmony `appspawn` component (subsystem `startup`, part `appspawn`). The app-process spawner/service manager, started by `init` on boot. Not a standalone project — it builds inside the OpenHarmony top-level source tree; there is no Makefile/CMake/npm here.
 
+odk_resource_gate: codespec/resource_gate.sh
+
 ## Architecture reference
 
 `docs/` is a generated knowledge base (in Chinese): `docs/index.md` is the entry point with a module index + glossary, `docs/architecture.md` covers data flow and cross-module wiring (pre-fork → post-fork → child-execute), and `docs/modules/` has one detail page per module.
@@ -10,6 +12,14 @@ OpenHarmony `appspawn` component (subsystem `startup`, part `appspawn`). The app
 
 Before editing, state in your reply: the task category, the `docs/` page(s) you opened, and any constraint you found there. If no doc matches, say so explicitly — do not guess.
 ### In-repo knowledge bases (`docs/knowledge/` + `docs/api-knowledge/`)
+
+> Boundary note: the "Hand-edit anything under `docs/`" rule above applies to
+> the generator-produced module KB (`docs/index.md`, `docs/architecture.md`,
+> `docs/modules/*`). `docs/knowledge/` and `docs/api-knowledge/` are produced
+> separately by the ohos-kb-build workflow (source-verified; `docs/knowledge/`
+> is anchored to the base commit noted at the top of
+> `docs/knowledge/architecture.md`); they are updated by re-running that
+> workflow plus human review, not via the docs/ generator.
 
 Two generated knowledge bases live under `docs/` (Chinese). `docs/knowledge/`
 (implementation view) documents current code reality (verified paths, symbols,
@@ -122,7 +132,7 @@ Hook stages (`STAGE_*`) and priorities (`HOOK_PRIO_*`) are defined in `appspawn_
 
 ## Sandbox
 
-Two implementations gated by the `appspawn_sandbox_new` GN arg (see `modules/sandbox/sandbox.gni`): `normal/` (legacy, default) and `modern/` (new). Sandbox JSON configs at repo root (`appdata-sandbox*.json`) install to `/etc/sandbox`.
+Implementation lives in `modules/sandbox/normal/` (see `modules/sandbox/sandbox.gni`). Sandbox JSON configs at repo root (`appdata-sandbox*.json`) install to `/etc/sandbox`.
 
 ## Constraints and boundaries
 

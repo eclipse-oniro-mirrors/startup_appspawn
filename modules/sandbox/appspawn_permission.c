@@ -33,22 +33,14 @@ static int PermissionNodeCompareIndex(ListNode *node, void *data)
 static int PermissionNodeCompareName(ListNode *node, void *data)
 {
     SandboxPermissionNode *permissionNode = (SandboxPermissionNode *)ListEntry(node, SandboxMountNode, node);
-#ifdef APPSPAWN_CLIENT
     return strcmp(permissionNode->name, (char *)data);
-#else
-    return strcmp(permissionNode->section.name, (char *)data);
-#endif
 }
 
 static int PermissionNodeCompareProc(ListNode *node, ListNode *newNode)
 {
     SandboxPermissionNode *permissionNode = (SandboxPermissionNode *)ListEntry(node, SandboxMountNode, node);
     SandboxPermissionNode *newPermissionNode = (SandboxPermissionNode *)ListEntry(newNode, SandboxMountNode, node);
-#ifdef APPSPAWN_CLIENT
     return strcmp(permissionNode->name, newPermissionNode->name);
-#else
-    return strcmp(permissionNode->section.name, newPermissionNode->section.name);
-#endif
 }
 
 int AddSandboxPermissionNode(const char *name, SandboxQueue *queue)
@@ -59,14 +51,6 @@ int AddSandboxPermissionNode(const char *name, SandboxQueue *queue)
         APPSPAWN_LOGW("Permission name %{public}s has been exist", name);
         return 0;
     }
-#ifndef APPSPAWN_CLIENT
-    size_t len = sizeof(SandboxPermissionNode);
-    SandboxPermissionNode *node = (SandboxPermissionNode *)CreateSandboxSection(
-        name, len, SANDBOX_TAG_PERMISSION);
-    APPSPAWN_CHECK(node != NULL, return APPSPAWN_SYSTEM_ERROR, "Failed to create permission node");
-    node->permissionIndex = 0;
-    OH_ListAddWithOrder(&queue->front, &node->section.sandboxNode.node, PermissionNodeCompareProc);
-#else
     size_t len = APPSPAWN_ALIGN(strlen(name) + 1) + sizeof(SandboxPermissionNode);
     SandboxPermissionNode *node = (SandboxPermissionNode *)calloc(1, len);
     APPSPAWN_CHECK(node != NULL, return APPSPAWN_SYSTEM_ERROR, "Failed to create permission node");
@@ -76,7 +60,7 @@ int AddSandboxPermissionNode(const char *name, SandboxQueue *queue)
     APPSPAWN_CHECK(ret == 0, free(node);
         return APPSPAWN_SYSTEM_ERROR, "Failed to copy name");
 #ifdef APPSPAWN_ENABLE_SPM
-    // Server 端（Modern/Normal sandbox 都有 opcode 字段）
+    // Normal sandbox 有 opcode 字段
     uint32_t opcode = OPCODE_INVALID;
     bool hasOpcode = TransferPermissionToOpcode(name, &opcode);
     if (hasOpcode) {
@@ -85,7 +69,6 @@ int AddSandboxPermissionNode(const char *name, SandboxQueue *queue)
     }
 #endif  // APPSPAWN_ENABLE_SPM
     OH_ListAddWithOrder(&queue->front, &node->sandboxNode.node, PermissionNodeCompareProc);
-#endif
     return 0;
 }
 
@@ -97,11 +80,7 @@ int32_t DeleteSandboxPermissions(SandboxQueue *queue)
         SandboxMountNode *sandboxNode = (SandboxMountNode *)ListEntry(node, SandboxMountNode, node);
         OH_ListRemove(&sandboxNode->node);
         OH_ListInit(&sandboxNode->node);
-#ifndef APPSPAWN_CLIENT
-        DeleteSandboxSection((SandboxSection *)sandboxNode);
-#else
         free(sandboxNode);
-#endif
         // get first
         node = queue->front.next;
     }
@@ -116,13 +95,8 @@ int32_t PermissionRenumber(SandboxQueue *queue)
     while (node != &queue->front) {
         SandboxPermissionNode *permissionNode = (SandboxPermissionNode *)ListEntry(node, SandboxMountNode, node);
         permissionNode->permissionIndex = ++index;
-#ifdef APPSPAWN_CLIENT
         APPSPAWN_LOGV("Permission index %{public}d name %{public}s",
             permissionNode->permissionIndex, permissionNode->name);
-#else
-        APPSPAWN_LOGV("Permission index %{public}d name %{public}s",
-            permissionNode->permissionIndex, permissionNode->section.name);
-#endif
         node = node->next;
     }
     return index + 1;

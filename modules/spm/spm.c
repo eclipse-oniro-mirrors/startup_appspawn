@@ -19,7 +19,7 @@
  *
  * This module provides SPM integration for appspawn:
  * 1. Socket message validation and rebuild from kernel SPM
- * 2. Reference count management (tokenid/uid) for spawned processes
+ * 2. Reference count management (tokenid/appUid) for spawned processes
  * 3. Automatic hooks registration on module load
  *
  * SpawnId is a fixed value per runMode, mapped by RunModeToSpawnId().
@@ -120,13 +120,14 @@ static const char * const DISTRIBUTION_TYPE_MAP[] = {
 };
 #define DISTRIBUTION_TYPE_MAP_SIZE (sizeof(DISTRIBUTION_TYPE_MAP) / sizeof(DISTRIBUTION_TYPE_MAP[0]))
 
-// Refcount context: encapsulates accessTokenIdEx and uid for refcount operations
+// Track process UID for validation and token/appUid identities for refcount operations.
 typedef struct {
     uint64_t accessTokenIdEx;  // 64-bit: [tokenidattr(32-bit) | tokenid(32-bit)]
-    uint32_t uid;              // UID for refcount operations
+    uint32_t uid;              // Process UID for SPM identity validation
+    uint32_t appUid;           // appUid for refcount operations
     uint32_t spmHighToken;
     uint32_t spmLowToken;
-    uint32_t spmUid;
+    uint32_t spmAppUid;
 } RefcountContext;
 
 uint32_t GetSpawnId(void)
@@ -244,6 +245,7 @@ APPSPAWN_STATIC int CollectDacInfoFromSPM(const AppSpawnMgr *mgr, const AppSpawn
 
     // Update uid from SPM (always override)
     dacInfo->uid = spmData->uid;
+    // will add dacInfo->appUid = spmData->appUid after spmData porting appUid
 
     APPSPAWN_LOGI("CollectDacInfoFromSPM: uid=%{public}u, gid=%{public}u, gidCount=%{public}u",
         dacInfo->uid, dacInfo->gid, dacInfo->gidCount);
@@ -526,6 +528,7 @@ APPSPAWN_STATIC int ValidateSpmDataConsistency(const SpmData *spmData,
     }
 
     // Check UID consistency
+    // will add spmData->uid != uidFromMsg || spmData->appUid != appUidFromMsg after spmData porting appUid
     if (spmData->uid != uidFromMsg) {
         if (!isSpecialProcess) {
             // Normal process: UID mismatch is a security error
@@ -869,12 +872,11 @@ static int CollectTlvsInOrder(const AppSpawnMgr *mgr, const AppSpawningCtx *ctx,
 /**
  * @brief Increment SPM reference counts for a context
  *
- * Increments tokenid and uid refcounts, tracking which ones succeed
+ * Increments tokenid and appUid refcounts, tracking which ones succeed
  * so they can be rolled back precisely on failure.
  *
- * @param mgr AppSpawn manager instance (for spawn ID)
  * @param ctx AppSpawning context (will set spmRefAdded)
- * @param refCtx Refcount context containing accessTokenIdEx and uid
+ * @param refCtx Refcount context containing accessTokenIdEx and appUid
  * @return 0 on success, error code on failure
  */
 APPSPAWN_STATIC int IncreaseRefCounts(AppSpawningCtx *ctx, const RefcountContext *refCtx)
@@ -896,24 +898,25 @@ APPSPAWN_STATIC int IncreaseRefCounts(AppSpawningCtx *ctx, const RefcountContext
         incRet, (uint32_t)(refCtx->accessTokenIdEx & 0xFFFFFFFF), spawnId);
     refAdded |= SPM_REF_TOKENID;
 
-    // Increment uid refcount
-    incRet = SpmIncUidRefCnt(refCtx->uid, spawnId);
+    // Increment the SPM UID refcount using the application identity.
+    incRet = SpmIncUidRefCnt(refCtx->appUid, spawnId);
     APPSPAWN_ONLY_EXPER(incRet == EOPNOTSUPP, APPSPAWN_LOGI("not support spm ignore refcount");
         ctx->spmRefAdded = refAdded;
         return SPM_ERROR_SPM_NOSUPP);
     APPSPAWN_CHECK(incRet == 0,
         ctx->spmRefAdded = refAdded;
         return SPM_ERROR_REF_COUNT_INC_FAILED,
-        "SpmIncUidRefCnt failed (ret=%{public}d), uid=%{public}u, spawnId=%{public}u", incRet, refCtx->uid, spawnId);
+        "SpmIncUidRefCnt failed (ret=%{public}d), appUid=%{public}u, spawnId=%{public}u",
+        incRet, refCtx->appUid, spawnId);
     refAdded |= SPM_REF_UID;
     ctx->spmRefAdded = refAdded;
 
     APPSPAWN_LOGI("IncreaseRefCounts: bitmap=0x%{public}02x, tokenid=%{public}" PRIu64
-        ", uid=%{public}u, spawnId=%{public}u", refAdded, refCtx->accessTokenIdEx, refCtx->uid, spawnId);
+        ", appUid=%{public}u, spawnId=%{public}u", refAdded, refCtx->accessTokenIdEx, refCtx->appUid, spawnId);
     return 0;
 }
 
-APPSPAWN_STATIC int ValidateUidRefCount(const AppSpawnMgr *mgr, const AppSpawningCtx *ctx,
+APPSPAWN_STATIC int ValidateAppUidRefCount(const AppSpawnMgr *mgr, const AppSpawningCtx *ctx,
     const RefcountContext *refCtx)
 {
     APPSPAWN_CHECK(mgr != NULL && ctx != NULL && refCtx != NULL, return SPM_ERROR_INVALID_PARAM,
@@ -921,21 +924,21 @@ APPSPAWN_STATIC int ValidateUidRefCount(const AppSpawnMgr *mgr, const AppSpawnin
     uint32_t runMode = mgr->content.mode;
     bool isNWebMode = (runMode == MODE_FOR_NWEB_SPAWN || runMode == MODE_FOR_NWEB_COLD_RUN);
     bool hasIsolatedSandboxFlag = CheckAppMsgFlagsSet(ctx, APP_FLAGS_ISOLATED_SANDBOX_TYPE);
-    APPSPAWN_ONLY_EXPER((!isNWebMode && !hasIsolatedSandboxFlag) || refCtx->spmUid == 0 ||
-        (hasIsolatedSandboxFlag && refCtx->uid == refCtx->spmUid), return 0);
+    APPSPAWN_ONLY_EXPER((!isNWebMode && !hasIsolatedSandboxFlag) || refCtx->spmAppUid == 0 ||
+        (hasIsolatedSandboxFlag && refCtx->appUid == refCtx->spmAppUid), return 0);
 
-    uint64_t uidRefCnt = 0;
-    int getRet = SpmGetUidRefCnt(refCtx->uid, &uidRefCnt);
-    APPSPAWN_CHECK(getRet == 0 && uidRefCnt == 1, return SPM_ERROR_GET_SPM_FAILED,
-        "get spm uid ref failed %{public}d %{public}" PRIu64, getRet, uidRefCnt);
+    uint64_t appUidRefCnt = 0;
+    int getRet = SpmGetUidRefCnt(refCtx->appUid, &appUidRefCnt);
+    APPSPAWN_CHECK(getRet == 0 && appUidRefCnt == 1, return SPM_ERROR_GET_SPM_FAILED,
+        "get spm appUid ref failed %{public}d %{public}" PRIu64, getRet, appUidRefCnt);
     return 0;
 }
 
 /**
- * @brief Get tokenid and UID from message for refcount operations
+ * @brief Get tokenid, process UID and appUid for validation and refcount operations
  *
  * @param message Message containing ACCESS_TOKEN_INFO and DAC_INFO
- * @param refCtx Output refcount context (will be filled with accessTokenIdEx and uid)
+ * @param refCtx Output context containing accessTokenIdEx, uid and appUid
  * @return 0 on success, error code on failure
  */
 static int GetTokenidAndUidFromMsg(const AppSpawnMsgNode *message,
@@ -960,6 +963,7 @@ static int GetTokenidAndUidFromMsg(const AppSpawnMsgNode *message,
         return SPM_ERROR_MISSING_MSG_DATA;
     }
     refCtx->uid = dacInfo->uid;
+    refCtx->appUid = dacInfo->appUid;
 
     return 0;
 }
@@ -971,8 +975,7 @@ static int GetTokenidAndUidFromMsg(const AppSpawnMsgNode *message,
  * On failure, it returns an error code and the caller should use original message.
  *
  * @param oldMsg Original message containing ACCESS_TOKEN_INFO
- * @param accessTokenIdEx Access token ID (for SpmGetEntry)
- * @param uidForRefcount UID from original message (for validation)
+ * @param refCtx Context containing the access token ID and process UID for validation
  * @param mgr AppSpawn manager instance (for process type check)
  * @param ctx AppSpawning context (for process type check)
  * @param spmOut Output pointer for SPM data (caller owns, must be freed on failure)
@@ -1149,14 +1152,14 @@ APPSPAWN_STATIC int RebuildMessageFromSPM(const AppSpawnMgr *mgr, AppSpawningCtx
     APPSPAWN_LOGI("RebuildMessageFromSPM: Rebuilding message for %{public}s, msgId=%{public}u",
         oldMsg->msgHeader.processName, oldMsg->msgHeader.msgId);
 
-    // 1. Get tokenid and UID from original message
+    // 1. Get tokenid, process UID and appUid from the original message
     RefcountContext refCtx = {0};
     int ret = GetTokenidAndUidFromMsg(oldMsg, &refCtx);
     APPSPAWN_CHECK(ret == 0, ReportSpmFailEvent(ret);
         return 0,
-        "RebuildMessageFromSPM: Failed to get tokenid/UID (ret=%{public}d), use original message", ret);
+        "RebuildMessageFromSPM: Failed to get tokenid/uid/appUid (ret=%{public}d), use original message", ret);
 
-    // 2. Increase refcounts first (based on original message tokenid/uid)
+    // 2. Increase refcounts first (based on original message tokenid/appUid)
     ret = IncreaseRefCounts(ctx, &refCtx);
     APPSPAWN_ONLY_EXPER(ret == SPM_ERROR_SPM_NOSUPP, return 0);  // SPM not supported, no event
     APPSPAWN_CHECK(ret == 0, ReportSpmFailEvent(ret);
@@ -1171,13 +1174,14 @@ APPSPAWN_STATIC int RebuildMessageFromSPM(const AppSpawnMgr *mgr, AppSpawningCtx
         return 0,
         "RebuildMessageFromSPM: SPM data failed (ret=%{public}d), use original message", ret);
 
-    // 4. Validate uidRefCount for nweb/isolated (needs spmUid from SPM data)
-    refCtx.spmUid = spmData->uid;
-    ret = ValidateUidRefCount(mgr, ctx, &refCtx);
+    // 4. Validate the appUid reference count for nweb/isolated (needs spmAppUid from SPM data)
+    // will update refCtx.spmAppUid = spmData->appUid after spmData porting appUid
+    refCtx.spmAppUid = spmData->uid;
+    ret = ValidateAppUidRefCount(mgr, ctx, &refCtx);
     APPSPAWN_CHECK(ret == 0, SpmDataFree(spmData);
         ReportSpmFailEvent(ret);
         return 0,
-        "RebuildMessageFromSPM: uidRefCnt validation failed (ret=%{public}d), use original message", ret);
+        "RebuildMessageFromSPM: appUidRefCnt validation failed (ret=%{public}d), use original message", ret);
 
     // 5. Build and replace message
     BuildAndReplaceMessage(oldMsg, spmData, mgr, ctx);
@@ -1192,6 +1196,11 @@ int OnMessageRebuildFromSPM(AppSpawnMgr *mgr, AppSpawningCtx *ctx)
     if (mgr == NULL || ctx == NULL) {
         APPSPAWN_LOGE("OnMessageRebuildFromSPM: invalid parameters");
         return SPM_ERROR_INVALID_PARAM;
+    }
+
+    if (IsSubSpawnMode(mgr)) {
+        APPSPAWN_LOGI("OnMessageRebuildFromSPM: subspawn mode do not support");
+        return 0;
     }
 
     // Skip SPM operations on Linux platform
@@ -1222,6 +1231,10 @@ int OnSpawnAbortUpdateRefCount(AppSpawnMgr *mgr, AppSpawningCtx *ctx)
         return -1;
     }
 
+    if (IsSubSpawnMode(mgr)) {
+        APPSPAWN_LOGE("OnSpawnAbortUpdateRefCount: subspawn mode do not support");
+        return 0;
+    }
     // Skip SPM operations on Linux platform
     APPSPAWN_CHECK_LOGV(!mgr->content.isLinux, return 0, "OnSpawnAbortUpdateRefCount: skip on Linux platform");
 
@@ -1248,11 +1261,11 @@ int OnSpawnAbortUpdateRefCount(AppSpawnMgr *mgr, AppSpawningCtx *ctx)
         }
     }
 
-    // Decrement uid refcount if it was incremented
+    // Decrement appUid refcount if it was incremented
     if (ctx->spmRefAdded & SPM_REF_UID) {
         const AppDacInfo *dacInfo = (const AppDacInfo *)GetAppSpawnMsgInfo(msg, TLV_DAC_INFO);
         if (dacInfo != NULL) {
-            int ret = SpmDecUidRefCnt(dacInfo->uid, spawnId);
+            int ret = SpmDecUidRefCnt(dacInfo->appUid, spawnId);
             if (ret != 0) {
                 APPSPAWN_LOGW("OnSpawnAbortUpdateRefCount: SpmDecUidRefCnt failed (ret=%{public}d)", ret);
             }
@@ -1273,6 +1286,11 @@ int OnAppExitUpdateRefCount(const AppSpawnMgr *mgr, const AppSpawnedProcess *app
         return -1;
     }
 
+    if (IsSubSpawnMode(mgr)) {
+        APPSPAWN_LOGE("OnAppExitUpdateRefCount: subspawn mode do not support");
+        return 0;
+    }
+
     // Skip SPM operations on Linux platform
     APPSPAWN_CHECK_LOGV(!mgr->content.isLinux, return 0, "OnAppExitUpdateRefCount: skip on Linux platform");
 
@@ -1291,9 +1309,9 @@ int OnAppExitUpdateRefCount(const AppSpawnMgr *mgr, const AppSpawnedProcess *app
             mutableApp->spmRefAdded &= ~SPM_REF_TOKENID);  // clear bit only on success to prevent double decrement
     }
 
-    // Decrement uid refcount if it was incremented
+    // Decrement appUid refcount if it was incremented
     if (appInfo->spmRefAdded & SPM_REF_UID) {
-        int ret = SpmDecUidRefCnt(appInfo->uid, spawnId);
+        int ret = SpmDecUidRefCnt(appInfo->appUid, spawnId);
         APPSPAWN_ONLY_EXPER(ret != 0,
             APPSPAWN_LOGE("OnAppExitUpdateRefCount: SpmDecUidRefCnt failed (ret=%{public}d)", ret));
         APPSPAWN_ONLY_EXPER(ret == 0,
@@ -1301,8 +1319,8 @@ int OnAppExitUpdateRefCount(const AppSpawnMgr *mgr, const AppSpawnedProcess *app
     }
 
     APPSPAWN_LOGI("OnAppExitUpdateRefCount: bitmap=0x%{public}02x, tokenid=%{public}" PRIu64
-        ", uid=%{public}u, pid=%{public}d, spawnId=%{public}u",
-         appInfo->spmRefAdded, appInfo->tokenid, appInfo->uid, appInfo->pid, spawnId);
+        ", appUid=%{public}u, pid=%{public}d, spawnId=%{public}u",
+         appInfo->spmRefAdded, appInfo->tokenid, appInfo->appUid, appInfo->pid, spawnId);
 
     return 0;
 }
@@ -1316,6 +1334,12 @@ APPSPAWN_STATIC int SpmPreloadHook(AppSpawnMgr *mgr)
 
     // Skip SPM operations on Linux platform
     APPSPAWN_CHECK_LOGV(!mgr->content.isLinux, return 0, "SpmPreloadHook: skip on Linux platform");
+
+    // Per-app instances must never clear the global appspawn spawn-id refs.
+    if (IsSubSpawnMode(mgr)) {
+        g_spawnId = SPAWN_ID_APP; // Account to the owning appspawn; never clear its global references here.
+        return 0;
+    }
 
     APPSPAWN_LOGI("SPM module initializing...");
 
@@ -1340,6 +1364,7 @@ MODULE_CONSTRUCTOR(void)
     APPSPAWN_LOGI("SPM module loading...");
     (void)AddServerStageHook(STAGE_SERVER_PRELOAD, HOOK_PRIO_COMMON, SpmPreloadHook);
     (void)AddAppSpawnHook(STAGE_PARENT_MSG_DECODE, HOOK_PRIO_HIGHEST, OnMessageRebuildFromSPM);
+    (void)AddAppSpawnHook(STAGE_CREATE_SUBSPAWN_PRE_FORK, HOOK_PRIO_HIGHEST, OnMessageRebuildFromSPM);
     (void)AddAppSpawnHook(STAGE_SERVER_SPAWN_ABORT, HOOK_PRIO_HIGHEST, OnSpawnAbortUpdateRefCount);
     (void)AddProcessMgrHook(STAGE_SERVER_APP_CLEANUP, HOOK_PRIO_HIGHEST, OnAppExitUpdateRefCount);
     APPSPAWN_LOGI("SPM module loaded successfully, hooks registered");

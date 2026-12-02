@@ -64,11 +64,13 @@ if (!defined(ohos_lite)) {
       "${appspawn_path}/modules/ace_adapter/appspawn_checkpoint.c",
       "${appspawn_path}/interfaces/innerkits/client/appspawn_msg.c",
       "${appspawn_path}/interfaces/innerkits/client/appspawn_client.c",
-      "${appspawn_path}/standard/appspawn_service.c"
+      "${appspawn_path}/standard/appspawn_service.c",
+      "${appspawn_path}/standard/subspawn_manager.c"
     ]
 
     # Dependent code sources
     sources += [
+      "${appspawn_path}/common/appspawn_trace.cpp",
       "${appspawn_path}/modules/modulemgr/appspawn_modulemgr.c",
       "${appspawn_path}/standard/appspawn_msgmgr.c",
       "${appspawn_path}/standard/appspawn_appmgr.c",
@@ -98,6 +100,7 @@ if (!defined(ohos_lite)) {
       "config_policy:configpolicy_util",
       "googletest:gmock_main",
       "hilog:libhilog",
+      "hitrace:hitrace_meter",  # Required by appspawn_trace.cpp
       "init:libbegetutil",
     ]
   }

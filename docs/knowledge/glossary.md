@@ -19,7 +19,7 @@ appspawn IPC 消息编码：头部 `AppSpawnMsg`（magic=0xEF201234、msgType、
 孵化流水线的确定性扩展点（`modules/module_engine/include/appspawn_hook.h:57-84`）：服务端期（SERVER_PRELOAD/LOCK/ARKWEB_PRELOAD/ARKWEB_UNLOAD/EXIT/APP_ADD/APP_CLEANUP/APP_DIED/SPAWN_ABORT）、父进程期（PARENT_PRE_FORK/POST_FORK/PRE_RELY/POST_RELY/MSG_DECODE/UNINSTALL/BOOT_IMG）、子进程期（CHILD_PRE_COLDBOOT/EXECUTE/PRE_RELY/POST_RELY/PRE_RUN）。与优先级（HOOK_PRIO_HIGHEST=1000...LOWEST=5000）共同决定 hook 执行序，属模块 ABI。
 
 ## 模块（module / MODULE_CONSTRUCTOR）
-功能 `.so`（安装 `lib*/appspawn/<type>`），加载时经 `MODULE_CONSTRUCTOR(void)`（`__attribute__((constructor))` 封装）自注册 hook。现有：common、sandbox、spm、ace_adapter、nweb_adapter、native_adapter、asan、sysevent 等（`modules/`）。模块可调引擎符号受 `libappspawn.stub.json` 限定。注意 `modules/modern/` 是未接线的实验代码（无 BUILD.gn 引用）。
+功能 `.so`（安装 `lib*/appspawn/<type>`），加载时经 `MODULE_CONSTRUCTOR(void)`（`__attribute__((constructor))` 封装）自注册 hook。现有：common、sandbox、spm、ace_adapter、nweb_adapter、native_adapter、asan、sysevent 等（`modules/`）。模块可调引擎符号受 `libappspawn.stub.json` 限定。
 
 ## SPM（Security Process Manager）
 内核权限子系统（access_token 侧接口 `SpmGetEntry/SpmInc/DecTokenidRefCnt/SpmInc/DecUidRefCnt` 等，经 `libpermsetproc_shared`）：维护 tokenid/uid 引用计数并持有内核权限数据。appspawn 在 STAGE_PARENT_MSG_DECODE 以内核数据重建权限 TLV（防消息伪造），并在 SPAWN_ABORT/APP_CLEANUP 时对称递减计数（`modules/spm/spm.c`）。区别于"设置 uid/gid"：实际 setresuid 在 `modules/common` 执行。
@@ -49,7 +49,7 @@ appspawn IPC 消息编码：头部 `AppSpawnMsg`（magic=0xEF201234、msgType、
 开发者调试通道 MSG_DEVICE_DEBUG（扩展信息 "devicedebug" JSON `{app,op,args}`）：shell 经 `devicedebug` CLI（`service/devicedebug/`）对可调试（isDebuggable）应用执行 kill 等操作，错误码 APPSPAWN_DEVICEDEBUG_ERROR_APP_NOT_EXIST/_NOT_DEBUGGABLE。
 
 ## begetctl boot（begetctl 调试启动）
-MSG_BEGET_CMD + `APP_FLAGS_BEGETCTL_BOOT`（0x400）：开发者模式下经 begetctl 直接孵化调试应用，子进程 exec /bin/sh 接管 pty（`modules/common/appspawn_begetctl.c`，STAGE_CHILD_PRE_RUN @ LOWEST）。
+MSG_BEGET_CMD + 客户端标志 `APP_BEGETCTL_BOOT`（`util/include/appspawn_utils.h:66`，0x400，begetctl 路径实际判定的常量；注意 `appspawn.h` 的 flags 枚举另有 `APP_FLAGS_BEGETCTL_BOOT`=0x40000，两者不同）：开发者模式下经 begetctl 直接孵化调试应用，子进程 exec /bin/sh 接管 pty（`modules/common/appspawn_begetctl.c`，STAGE_CHILD_PRE_RUN @ LOWEST）。
 
 ## checkpoint（镜像/工作进程）
 启动加速的场景化孵化：MSG_SPAWN_IMAGE_PROCESS / MSG_SPAWN_WORKER_PROCESS → STAGE_PARENT_BOOT_IMG hook（`modules/ace_adapter/appspawn_checkpoint.c`），响应携带 checkPointId 与镜像 pid；AppSpawnCheckpointInfo TLV（imgPid/checkPointId/imgName[256]）。
@@ -73,10 +73,10 @@ MSG_LOCK_STATUS：storage_manager 等通知用户锁定/解锁（扩展信息 `<
 `lite/` 路径：samgr_lite 服务（服务名 "appspawn"，SYSEX_SERVICE_INIT）、JSON 消息（bundleName 7-127 字节/identityID 1-24 字节/capability ≤10）、直接 fork + SetUidGid/SetCapabilities，入口 `AbilityMain(identityID)`；无 TLV/hook 引擎/沙箱/SPM/prefork。主循环 `while(1) pause()` + sigaction SIGCHLD 回收。
 
 ## 错误码打包（DECLARE_APPSPAWN_ERRORCODE）
-本仓错误码格式（`util/include/appspawn_error.h`）：`39<<21`（子系统 startup）| module 4bit<<16 | submodule 4bit<<12 | error 12bit；模块枚举 APPSPAWN_UTILS/SPAWNER/SANDBOX/HNP/DEVICE_DEBUG。旧平面枚举 `AppSpawnErrorCode`（APPSPAWN_OK=0，0xD000000 起）并存（`util/include/appspawn_utils.h:110-153`）。
+本仓错误码格式（`util/include/appspawn_error.h`）：`39<<21`（子系统 startup，bit27-21）| **bit20 特性位（0:appspawn，1:init）** | module 4bit<<16 | submodule 4bit<<12 | error 12bit；模块枚举 APPSPAWN_UTILS/SPAWNER/SANDBOX/HNP/DEVICE_DEBUG。旧平面枚举 `AppSpawnErrorCode`（APPSPAWN_OK=0，0xD000000 起）并存（`util/include/appspawn_utils.h:110-153`）。
 
 ## hisysevent 事件域
-本仓上报：APPSPAWN domain 8 个事件（SPAWN_CHILD_PROCESS_FAIL、SPAWN_PROCESS_DURATION、SPAWN_MOUNT_FULL、UNLOCK_MOUNT_* 等，`hisysevent.yaml`）+ STARTUP domain 的 PROCESS_EXIT（`startup_events.yaml`，由 `modules/sysevent/event_reporter.cpp` 在 APP_DIED hook 上报）。阈值：SPAWN_DURATION=200ms、SPAWN_COLDRUN_DURATION=5s。
+本仓上报：APPSPAWN domain 8 个事件，前缀两种：6 个 SPAWN_*（SPAWN_CHILD_PROCESS_FAIL、SPAWN_PROCESS_DURATION、SPAWN_KEY_EVENT、SPAWN_ABNORMAL_DURATION、SPAWN_MOUNT_FULL、SPAWN_MOUNT_COUNT）+ 2 个 UNLOCK_MOUNT_*（UNLOCK_MOUNT_ALL_DONE、UNLOCK_MOUNT_APP_FAIL），`hisysevent.yaml`）+ STARTUP domain 的 PROCESS_EXIT（`startup_events.yaml`，由 `modules/sysevent/event_reporter.cpp` 在 APP_DIED hook 上报）。阈值：SPAWN_DURATION=200ms、SPAWN_COLDRUN_DURATION=5s。
 
 ## kickdog（喂狗定时器）
 appspawn 主循环的 10 秒循环 timer（`standard/appspawn_kickdog.c`，`LE_StartTimer(..., INT64_MAX)` 循环），用于向系统 watchdog 证明主循环存活。

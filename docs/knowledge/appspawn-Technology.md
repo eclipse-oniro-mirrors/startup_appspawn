@@ -19,7 +19,7 @@ appspawn 部件核心技术框架和机制的知识定义，涵盖价值认知�
 ### 使用方式（Usage）
 | 子维度 | 内容 |
 |---|---|
-| 核心 API | 客户端（`interfaces/innerkits/include/appspawn.h`，29 个导出符号由 `libappspawn_client.versionscript` 限定）：`AppSpawnClientInit/Destroy/SendMsg`、`AppSpawnReqMsgCreate/Free`、`AppSpawnReqMsgSetBundleInfo/SetAppFlag/SetAppDacInfo/SetAppDomainInfo/SetAppAccessToken/SetAppOwnerId/SetAppInternetPermissionInfo/AddPermission/AddExtInfo/AddStringInfo/AddFd/SetCheckpointInfo`；扩展 TLV 名宏（"render-cmd"、"AppEnv"、"HspList"、"ptyName" 等 23 个） |
+| 核心 API | 客户端（`interfaces/innerkits/include/appspawn.h`，34 个导出符号由 `libappspawn_client.versionscript` 限定）：`AppSpawnClientInit/Destroy/SendMsg`、`AppSpawnReqMsgCreate/Free`、`AppSpawnReqMsgSetBundleInfo/SetAppFlag/SetAppDacInfo/SetAppDomainInfo/SetAppAccessToken/SetAppOwnerId/SetAppInternetPermissionInfo/AddPermission/AddExtInfo/AddStringInfo/AddFd/SetCheckpointInfo`；扩展 TLV 名宏（"render-cmd"、"AppEnv"、"HspList"、"ptyName" 等 23 个） |
 
 ### 代码关联（Code）
 | 子维度 | 内容 |
@@ -112,7 +112,7 @@ appspawn 部件核心技术框架和机制的知识定义，涵盖价值认知�
 ### 原理（Principles）
 | 子维度 | 内容 |
 |---|---|
-| 核心机制 | prefork：`AppSpawnProcessMsgForPrefork`（`standard/appspawn_service.c:1435-1472`）→ `PreparePreforkMsg`（mmap `GetMapMem(clientId,"prefork",...)` 写消息，文件 `/data/service/el1/startup/appspawn/prefork_<clientId>`）→ `SendPipeMsgToChild`（`AppSpawnPipeMsg{MSG_APP_SPAWN,{id,flags,msgLen}}`）→ `TransferPreforkFdToForkCtx`；预留进程 `PreforkChildLoop`（:1214-1252）阻塞读 pipe，收到孵化指令后 `HandlePreforkForkMsg`（:1084-1125）从 mmap 还原消息并 `AppSpawnChild`——预留进程自身成为应用进程的兄弟父链（fork 出应用后退出）；每消费一个 `ProcessPreFork`（:1269-1281）补建。启用门槛：`IsSupportPrefork`（:1474-1492）= 编译宏 + `persist.sys.prefork.enable` + MODE_FOR_APP_SPAWN + 非冷启动 + 非 childprocess；且 `IsBootFinished()`（`bootevent.boot.completed`）。cold run：客户端带 APP_COLD_START；服务端 `AppSpawnColdStartApp`（:1825-1871）把消息写共享内存（`/data/service/el1/startup/<spawnName>/<processName>_<clientId>`）后 `execv(path, [path,"-mode",<spawn>_cold,"-fd",fd,flags,msgSize,"-param",processName,clientId])`；新进程 `GetAppSpawningCtxFromArg` 从 argv+mmap 还原 → AppSpawnChild 阶段链 |
+| 核心机制 | prefork：`AppSpawnProcessMsgForPrefork`（`standard/appspawn_service.c:1435-1472`）→ `PreparePreforkMsg`（mmap `GetMapMem(clientId,"prefork",...)` 写消息，文件 `/data/service/el1/startup/appspawn/prefork_<clientId>`）→ `SendPipeMsgToChild`（`AppSpawnPipeMsg{MSG_APP_SPAWN,{id,flags,msgLen}}`）→ `TransferPreforkFdToForkCtx`；预留进程 `PreforkChildLoop`（:1214-1252）阻塞读 pipe，收到孵化指令后 `HandlePreforkForkMsg`（:1084-1125）在本进程内还原 client id/flags、取回 childToParentFd、从 mmap 读取消息并调用 `AppSpawnChild` 后 `ProcessExit`——预留进程就地变身为应用进程（其 pid 即应用 pid，父进程始终是 appspawn 主进程，不存在第二次 fork）；每消费一个 `ProcessPreFork`（:1269-1281）补建。启用门槛：`IsSupportPrefork`（:1474-1492）= 编译宏 + `persist.sys.prefork.enable` + MODE_FOR_APP_SPAWN + 非冷启动 + 非 childprocess；且 `IsBootFinished()`（`bootevent.boot.completed`）。cold run：客户端带 APP_COLD_START；服务端 `AppSpawnColdStartApp`（:1825-1871）把消息写共享内存（`/data/service/el1/startup/<spawnName>/<processName>_<clientId>`）后 `execv(path, [path,"-mode",<spawn>_cold,"-fd",fd,flags,msgSize,"-param",processName,clientId])`；新进程 `GetAppSpawningCtxFromArg` 从 argv+mmap 还原 → AppSpawnChild 阶段链 |
 | 关键流程 | 双管道 `ForkAndRegisterFds`（:1141-1194）：childToParentFd/parentToChildFd 注册进 `spawningFdsQueue`（`standard/appspawn_fd_manager.c`），杜绝 fd 泄漏；失败清理 `CleanupPreforkChild` |
 
 ### 使用方式（Usage）
@@ -132,7 +132,7 @@ appspawn 部件核心技术框架和机制的知识定义，涵盖价值认知�
 |---|---|
 | 系统限制 | prefork 是"单保留"不是池；boot 未完成前不启用；共享内存依赖 `/data/service/el1/startup` 目录（appspawn.cfg 的 boot job 预建） |
 | 并发约束 | 预留进程阻塞读 pipe，不参与服务端循环；reservedPid 死亡走专门清理分支 |
-| 安全约束 | mmap 消息文件属 appspawn 私有目录；客户端 id 参与 tofu 校验防错配 |
+| 安全约束 | mmap 消息文件属 appspawn 私有目录；clientId 仅用于 mmap 文件命名（prefork_<clientId>）与 pipe 消息身份还原（防跨请求错配），不构成独立校验机制 |
 
 ## Hook 引擎与模块系统（module_engine / modulemgr）
 
@@ -145,20 +145,20 @@ appspawn 部件核心技术框架和机制的知识定义，涵盖价值认知�
 ### 原理（Principles）
 | 子维度 | 内容 |
 |---|---|
-| 核心机制 | 阶段枚举 `AppSpawnHookStage`（`modules/module_engine/include/appspawn_hook.h:57-84`）：SERVER 期（PRELOAD=10/LOCK/ARKWEB_PRELOAD/ARKWEB_UNLOAD/EXIT/APP_ADD/APP_CLEANUP/APP_DIED/SPAWN_ABORT）、PARENT 期（PRE_FORK=20/POST_FORK=21/PRE_RELY=22/POST_RELY=23/MSG_DECODE/UNINSTALL/BOOT_IMG）、CHILD 期（PRE_COLDBOOT=30/EXECUTE/PRE_RELY/POST_RELY/PRE_RUN）。优先级 `HOOK_PRIO_HIGHEST=1000 → COMMON=2000 → DFX_PRELOAD=2500 → SANDBOX=3000 → SANDBOX_MARK_PATH=3500 → PROPERTY=4000 → LOWEST=5000`。注册 API：`AddServerStageHook(stage,prio,hook)`、`AddPreloadHook(prio,hook)`（=SERVER_PRELOAD 封装）、`AddAppSpawnHook(stage,prio,hook)`、`AddProcessMgrHook(stage,prio,hook)`；扩展设施 `RegChildLooper`、`AddVariableReplaceHandler`、`RegisterExpandSandboxCfgHandler`、扩展数据 `ExtDataType{EXT_DATA_NAMESPACE/EXT_DATA_CLONE_APP_GRANT/EXT_DATA_PATH_MARK}`。模块加载：`AppSpawnLoadAutoRunModules(moduleType)`（目录映射 `modules/modulemgr/appspawn_modulemgr.c:29-40`：MODULE_APPSPAWN→`appspawn/appspawn`、MODULE_NWEBSPAWN→`appspawn/nwebspawn`、MODULE_COMMON→`appspawn/common`、MODULE_NATIVESPAWN→`appspawn/nativespawn`）经 ModuleMgrScan 装 `.so`；模块用 `MODULE_CONSTRUCTOR`（constructor 属性封装）自注册。执行器（`modules/modulemgr/appspawn_modulemgr.c`）：`ServerStageHookExecute`（TRAVERSE_STOP_WHEN_ERROR）、`AppSpawnHookExecute(stage,flags,...)`（HOOK_STOP_WHEN_ERROR=0x2）、`ProcessMgrHookExecute`；执行前后计时（PreHookExec/PostHookExec 记 min/max spawn time）。导出面：`modules/module_engine/stub/libappspawn_stub.json`（18 符号）→ 三形态产物：`libappspawn_module_engine`（模块开发 stub）、`libappspawn_stub_versionscript`（主程序链接版本脚本）、`libappspawn_stub_empty`（空 .so 满足加载） |
+| 核心机制 | 阶段枚举 `AppSpawnHookStage`（`modules/module_engine/include/appspawn_hook.h:57-84`）：SERVER 期（PRELOAD=10/LOCK/ARKWEB_PRELOAD/ARKWEB_UNLOAD/EXIT/APP_ADD/APP_CLEANUP/APP_DIED/SPAWN_ABORT）、PARENT 期（PRE_FORK=20/POST_FORK=21/PRE_RELY=22/POST_RELY=23/MSG_DECODE/UNINSTALL/BOOT_IMG）、CHILD 期（PRE_COLDBOOT=30/EXECUTE/PRE_RELY/POST_RELY/PRE_RUN）。优先级 `HOOK_PRIO_HIGHEST=1000 → COMMON=2000 → DFX_PRELOAD=2500 → SANDBOX=3000 → SANDBOX_MARK_PATH=3500 → PROPERTY=4000 → LOWEST=5000`。注册 API：`AddServerStageHook(stage,prio,hook)`、`AddPreloadHook(prio,hook)`（=SERVER_PRELOAD 封装）、`AddAppSpawnHook(stage,prio,hook)`、`AddProcessMgrHook(stage,prio,hook)`；扩展设施 `RegChildLooper`、扩展数据 `ExtDataType{EXT_DATA_NAMESPACE/EXT_DATA_CLONE_APP_GRANT/EXT_DATA_PATH_MARK}`。模块加载：`AppSpawnLoadAutoRunModules(moduleType)`（目录映射 `modules/modulemgr/appspawn_modulemgr.c:29-40`：MODULE_APPSPAWN→`appspawn/appspawn`、MODULE_NWEBSPAWN→`appspawn/nwebspawn`、MODULE_COMMON→`appspawn/common`、MODULE_NATIVESPAWN→`appspawn/nativespawn`）经 ModuleMgrScan 装 `.so`；模块用 `MODULE_CONSTRUCTOR`（constructor 属性封装）自注册。执行器（`modules/modulemgr/appspawn_modulemgr.c`）：`ServerStageHookExecute`（TRAVERSE_STOP_WHEN_ERROR）、`AppSpawnHookExecute(stage,flags,...)`（HOOK_STOP_WHEN_ERROR=0x2）、`ProcessMgrHookExecute`；执行前后计时（PreHookExec/PostHookExec 记 min/max spawn time）。导出面：`modules/module_engine/stub/libappspawn.stub.json`（16 符号）→ 三形态产物：`libappspawn_module_engine`（模块开发 stub）、`libappspawn_stub_versionscript`（主程序链接版本脚本）、`libappspawn_stub_empty`（空 .so 满足加载） |
 | 关键流程 | ASAN 检测模块运行时安装：`AppSpawnModuleMgrInstall(ASAN_MODULE_PATH)`（`/system/lib64/appspawn/libappspawn_asan`）；begetctl 模块管理经 control_fd 与 init 的 modulectl（另一仓） |
 
 ### 使用方式（Usage）
 | 子维度 | 内容 |
 |---|---|
-| 核心 API | `modules/module_engine/include/appspawn_hook.h`（全部注册宏与枚举）；引擎符号只可调 stub json 内 18 个（AddServerStageHook/AddProcessMgrHook/AddAppSpawnHook/AppSpawnHookExecute/AppSpawnEnvClear/GetAppSpawnMsgInfo/GetAppSpawnMsgExtInfo/CheckAppSpawnMsgFlag(s)(Set)/RegChildLooper/MakeDirRec/AddVariableReplaceHandler/GetSpawnedProcess/DumpAppSpawnMsg/AppSpawnDump/RegisterExpandSandboxCfgHandler/GetAppSpawnMgr） |
+| 核心 API | `modules/module_engine/include/appspawn_hook.h`（全部注册宏与枚举）；引擎符号只可调 stub json 内 16 个（AddServerStageHook/AddProcessMgrHook/AddAppSpawnHook/AppSpawnHookExecute/AppSpawnEnvClear/GetAppSpawnMsgInfo/GetAppSpawnMsgExtInfo/CheckAppSpawnMsgFlag(s)(Set)/RegChildLooper/MakeDirRec/GetSpawnedProcess/DumpAppSpawnMsg/AppSpawnDump/GetAppSpawnMgr） |
 
 ### 代码关联（Code）
 | 子维度 | 内容 |
 |---|---|
 | 核心类 | `AppSpawnMgr`；hook 函数签名三型（ServerStageHook/AppSpawnHook/ProcessChangeHook，appspawn_hook.h:102-120） |
-| 核心成员 | `HOOK_STOP_WHEN_ERROR`；`EXPAND_CFG_HANDLER_PRIO_START=3` |
-| 核心方法 | `ServerStageHookExecute/AppSpawnHookExecute/ProcessMgrHookExecute/AppSpawnExecuteClearEnvHook/SpawningHook/PreReplyHook/PostReplyHook/EnvClear`（`modules/modulemgr/appspawn_modulemgr.c`）；`AppSpawnLoadAutoRunModules/AppSpawnModuleMgrInstall`（同目录） |
+| 核心成员 | `HOOK_STOP_WHEN_ERROR` |
+| 核心方法 | `ServerStageHookExecute/AppSpawnHookExecute/ProcessMgrHookExecute/AppSpawnExecuteClearEnvHook/AppSpawnExecuteSpawningHook/AppSpawnExecutePreReplyHook/AppSpawnExecutePostReplyHook`（`modules/modulemgr/appspawn_modulemgr.c`）；`AppSpawnLoadAutoRunModules/AppSpawnModuleMgrInstall`（同目录） |
 
 ### 约束与限制（Constraints）
 | 子维度 | 内容 |
@@ -178,27 +178,27 @@ appspawn 部件核心技术框架和机制的知识定义，涵盖价值认知�
 ### 原理（Principles）
 | 子维度 | 内容 |
 |---|---|
-| 核心机制 | 配置加载（STAGE_SERVER_PRELOAD，`SandboxCommon::LoadAppSandboxConfigCJson`）：读 `etc/sandbox` 目录策略下 `appdata-sandbox.json` + `appdata-sandbox-isolated.json`（构建期已把 64 位/asan 附加配置合入主文件，`etc/BUILD.gn:20-33` + `etc/sandbox/appdata_sandbox_fixer.py`）。挂载执行（STAGE_CHILD_EXECUTE @ HOOK_PRIO_SANDBOX，`SetAppSandboxProperty`，`modules/sandbox/normal/appspawn_sandbox_manager.cpp:26-63`）：APP_FLAGS_NO_SANDBOX 跳过 → CLONE_NEWPID 时先 getprocpid → `EnableSandboxNamespace(appProperty, sandboxNsFlags)`（unshare CLONE_NEWNS；网络隔离附 CLONE_NEWNET + `EnableNewNetNamespace` 写 `/sys/devices/virtual/net/lo/flags` 置 IFF_LOOPBACK）→ 分层挂载：`SetCommonAppSandboxProperty`（common 段：app-base/app-resources/app-nocheck 子段）→ `SetPrivateAppSandboxProperty`（individual 按包名）→ `SetPermissionAppSandboxProperty`/`SetInvertedPermissionAppSandboxProperty`（permission 段按 `ohos.permission.*` 键授权 gids/dec-paths 挂载）→ overlay/资源/HSP/IPC 组段 → `DoAllSymlinkPointslink` → `ChangeCurrentDir` 切根（沙箱根 `/mnt/sandbox/<currentUserId>/<PackageName>`）。占位符替换：`<currentUserId>/<permissionUserId>/<permissionUser>/<PackageName>/<PackageName_index>/<variablePackageName>/<preunlock>/<clonePackageName>/<installPackageName>/<arkWebPackageName>/<hostUserId>/<devModel>`（sandbox_def.h:121-132，可经 `AddVariableReplaceHandler` 扩展）。DEC 下发：`SetDecWithDir/SetDecPolicyWithPermission/SetDecDenyWithDir/SetDecReadOnlyPolicyWithPermission`（`modules/sandbox/sandbox_dec.c`）：构造 `IoctlDecPolicyBatch{tokenId,timestamp,path[8],pathNum,userId,flag}` 经 `/dev/dec` ioctl（命令 HM_SET_POLICY_ID/DEL/QUERY/CHECK/DESTORY/CONSTRAINT/DENY/SET_PREFIX/ADD_PATH_MARK/SET_IGNORE_CASE，base 's'）批量下发（每批 ≤8 条） |
+| 核心机制 | 配置加载（STAGE_SERVER_PRELOAD，`SandboxCommon::LoadAppSandboxConfigCJson`）：读 `etc/sandbox` 目录策略下 `appdata-sandbox.json` + `appdata-sandbox-isolated.json`（构建期已把 64 位/asan 附加配置合入主文件，`etc/BUILD.gn:20-33` + `etc/sandbox/appdata_sandbox_fixer.py`）。挂载执行（STAGE_CHILD_EXECUTE @ HOOK_PRIO_SANDBOX，`SetAppSandboxProperty`，`modules/sandbox/normal/appspawn_sandbox_manager.cpp:26-63`）：APP_FLAGS_NO_SANDBOX 跳过 → CLONE_NEWPID 时先 getprocpid → `EnableSandboxNamespace(appProperty, sandboxNsFlags)`（unshare CLONE_NEWNS；网络隔离附 CLONE_NEWNET + `EnableNewNetNamespace` 写 `/sys/devices/virtual/net/lo/flags` 置 IFF_LOOPBACK）→ 分层挂载：`SetCommonAppSandboxProperty`（common 段：app-base/app-resources/app-nocheck 子段）→ `SetPrivateAppSandboxProperty`（individual 按包名）→ `SetPermissionAppSandboxProperty`/`SetInvertedPermissionAppSandboxProperty`（permission 段按 `ohos.permission.*` 键授权 gids/dec-paths 挂载）→ overlay/资源/HSP/IPC 组段 → `DoAllSymlinkPointslink` → `ChangeCurrentDir` 切根（沙箱根 `/mnt/sandbox/<currentUserId>/<PackageName>`）。占位符替换：`<currentUserId>/<permissionUserId>/<permissionUser>/<PackageName>/<PackageName_index>/<variablePackageName>/<preunlock>/<clonePackageName>/<installPackageName>/<arkWebPackageName>/<hostUserId>/<devModel>`（sandbox_def.h:121-132）。DEC 下发：`SetDecWithDir/SetDecPolicyWithPermission/SetDecDenyWithDir/SetDecReadOnlyPolicyWithPermission`（SandboxCore 静态方法，`modules/sandbox/normal/sandbox_core.cpp`；`sandbox_dec.c` 只含全局策略函数）：构造 `IoctlDecPolicyBatch{tokenId,timestamp,path[8],pathNum,userId,flag}` 经 `/dev/dec` ioctl（命令 HM_SET_POLICY_ID/DEL/QUERY/CHECK/DESTORY/CONSTRAINT/DENY/SET_PREFIX/ADD_PATH_MARK/SET_IGNORE_CASE，base 's'）批量下发（每批 ≤8 条） |
 | 关键流程 | debug HAP：STAGE_PARENT_PRE_FORK `InstallDebugSandbox`（根 `/mnt/debugtmp/<currentUserId>/debug_hap/<variablePackageName>`）/ MSG_UNINSTALL_DEBUG_HAP 时 `UninstallDebugSandbox`；分身应用：`LoadCloneAppGrantDownloadConfig`（`etc/clone_app/clone_app_download_folder.json`）+ EXT_DATA_CLONE_APP_GRANT；共享目录：`SpawnMountDirToShared`（PRE_FORK）动态目录挂共享；锁屏：STAGE_SERVER_LOCK（见解锁机制）；失败统计 SPAWN_MOUNT_FULL/SPAWN_MOUNT_COUNT 事件 |
 
 ### 使用方式（Usage）
 | 子维度 | 内容 |
 |---|---|
-| 核心 API | 配置即接口：根目录 `appdata-sandbox*.json`（安装 `/etc/sandbox`）；扩展段 `RegisterExpandSandboxCfgHandler(name,prio,handle)`；独立查询 `interfaces/innerkits/dec_util`（`GetDecPathMap` 供 sandbox_manager_service 清理、`GetIgnoreCaseDirs`） |
+| 核心 API | 配置即接口：根目录 `appdata-sandbox*.json`（安装 `/etc/sandbox`）；独立查询 `interfaces/innerkits/dec_util`（`GetDecPathMap` 供 sandbox_manager_service 清理、`GetIgnoreCaseDirs`） |
 
 ### 代码关联（Code）
 | 子维度 | 内容 |
 |---|---|
 | 核心类 | `SandboxCore`（全静态，`modules/sandbox/normal/sandbox_core.h`）；段名常量集（sandbox_def.h:62-74） |
 | 核心成员 | `g_sandboxRootPathTemplate="/mnt/sandbox/<currentUserId>/<PackageName>"`；`SANDBOX_MODE_READ=0x1/WRITE=0x2`、`DEC_MODE_DENY_INHERIT=1<<9` |
-| 核心方法 | `LoadAppSandboxConfigCJson/SetAppSandboxProperty/DoAllMntPointsMount/DoAllMntPointsMountNocheck/DoAllSymlinkPointslink/DoSandboxRootFolderCreate/DoAllCreateOnlyOnDemand/SetCommonAppSandboxProperty/SetPrivateAppSandboxProperty/SetPermissionAppSandboxProperty/SetOverlayAppSandboxProperty/MountAllHsp/MountAllGroup/MountIPCGroup/ChangeCurrentDir/EnableSandboxNamespace/SetAppSandboxPropertyNweb/InstallDebugSandbox`（`modules/sandbox/normal/`）；DEC 族（`modules/sandbox/sandbox_dec.c`） |
+| 核心方法 | `LoadAppSandboxConfigCJson/SetAppSandboxProperty/DoAllMntPointsMount/DoAllMntPointsMountNocheck/DoAllSymlinkPointslink/DoSandboxRootFolderCreate/DoAllCreateOnlyOnDemand/SetCommonAppSandboxProperty/SetPrivateAppSandboxProperty/SetPermissionAppSandboxProperty/SetOverlayAppSandboxProperty/MountAllHsp/MountAllGroup/MountIPCGroup/ChangeCurrentDir/EnableSandboxNamespace/SetAppSandboxPropertyNweb/InstallDebugSandbox`（`modules/sandbox/normal/`）；SetDecWithDir/SetDecPolicyWithPermission/SetDecReadOnlyPolicyWithPermission/SetDecDenyWithDir（SandboxCore 静态方法，`modules/sandbox/normal/sandbox_core.cpp:1575-1702`；`sandbox_dec.c` 只含全局策略函数 SetDecPolicyInfos/SetDecPolicy/DestroyDecPolicyInfos） |
 
 ### 约束与限制（Constraints）
 | 子维度 | 内容 |
 |---|---|
 | 系统限制 | 挂载发生在子进程（fork 后）执行，不影响服务端 namespace；nweb 渲染沙箱根固定 `/mnt/sandbox/com.ohos.render/` |
 | 并发约束 | 配置树全程只读；debug 沙箱安装发生在父进程 PRE_FORK（需 root 能力在父侧保留） |
-| 安全约束 | `appdata-sandbox*.json` 是应用隔离边界（AGENTS 列为不可随意改动项）；permission 段的 gids/dec-paths 即目录授权，新增需权限评审；`modules/modern/` 为未接线实验代码，禁止当作现行实现引用 |
+| 安全约束 | `appdata-sandbox*.json` 是应用隔离边界（AGENTS 列为不可随意改动项）；permission 段的 gids/dec-paths 即目录授权，新增需权限评审 |
 
 ## 子进程属性设置链（uid/gid/caps/seccomp/selinux/xpm）
 
@@ -211,7 +211,7 @@ appspawn 部件核心技术框架和机制的知识定义，涵盖价值认知�
 ### 原理（Principles）
 | 子维度 | 内容 |
 |---|---|
-| 核心机制 | 主链 `SpawnSetProperties`（STAGE_CHILD_EXECUTE @ HOOK_PRIO_PROPERTY，`modules/common/appspawn_common.c:821-864`）固定顺序：`SpawnLoadSilk` → `umask(0002)` → `SetKeepCapabilities`（uid≠0 时 `prctl(PR_SET_KEEPCAPS,1)`，:148-164）→ `SetXpmConfig`（CODE_SIGNATURE_ENABLE：`/dev/xpm` + `InitXpmWithParam`（provision/sign/distribution/API target version/idType）；nweb 走 `SetNWebXpmConfig`（ioctl XPM_SET_JITFORT_ENABLE），:399-468）→ `SetProcessName`（prctl 短名 ≤15 + longProcName，:115-146）→ `SetSchedPriority`（appspawn/hybrid：SCHED_FIFO|SCHED_RESET_ON_FORK prio1 + `/dev/qos_sched_ctrl` QoS，:609-658）→ `SetUidGid`（:534-595：`setgroups(gidTable)` → `setresgid` → **`SetSeccompFilter`** → `setresuid`；校验 uid/gid ≥`MIN_VALID_APP_UID/GID=10000`；扩展 TLV "uid"（UserId）时 `SetUserId`；HAP_DEBUGGABLE+开发者模式 `prctl(PR_SET_DUMPABLE,1)`）→ `SetAppAgentId` → `SetFileDescriptors`（stdin/out/err → /dev/null，:660-691）→ `SetCapabilities`（capset 三集；GRAPHIC_PERMISSION_CHECK 下按 `g_permissionAttrMap` 权限映射（`ohos.permission.kernel.NET_RAW`→CAP_NET_RAW 等）；NoShareFs 时 `SetAmbientCapabilities`（CAP_DAC_OVERRIDE/CAP_FOWNER），:166-312）→ `SetSelinuxCon`（`modules/common/appspawn_adapter.cpp:135-159`，HapContext.HapDomainSetcontext；native 进程要求开发者模式）→（native）`InitSecCompClientEnhance`。前置 STAGE_CHILD_PRE_COLDBOOT 链（HOOK_PRIO_HIGHEST 顺序）：`SpawnInitSpawningEnv`（SetProcessName、`ClearEnvironment`（解阻塞 SIGCHLD/SIGTERM、关 forkCtx 读端）、`ResetParamSecurityLabel`、`SetAppAccessToken`（`SetSelfTokenID`；nweb/isolated 用 TokenIdKit.GetRenderTokenID）、`SpawnSetPreInstalledFlag`，:758-774）→ `SetFdEnv`（AppFd 的 fd 写环境变量 `APPSPAWN_FD_<name>`，:932-972）→ `SpawnSetAppEnv`（AppEnv 扩展 JSON → setenv + `InitAppCommonEnv` 设 USER=uid）→ `RecordStartTime` |
+| 核心机制 | 主链 `SpawnSetProperties`（STAGE_CHILD_EXECUTE @ HOOK_PRIO_PROPERTY，`modules/common/appspawn_common.c:821-864`）固定顺序：`SpawnLoadSilk` → `umask(0002)` → `SetKeepCapabilities`（uid≠0 时 `prctl(PR_SET_KEEPCAPS,1)`，:148-164）→ `SetXpmConfig`（CODE_SIGNATURE_ENABLE：`/dev/xpm` + `InitXpmWithParam`（provision/sign/distribution/API target version/idType）；nweb 走 `SetNWebXpmConfig`（ioctl XPM_SET_JITFORT_ENABLE），:399-468）→ `SetProcessName`（prctl 短名 ≤15 + longProcName，:115-146）→ `SetSchedPriority`（appspawn/hybrid：SCHED_FIFO|SCHED_RESET_ON_FORK prio1 + `/dev/qos_sched_ctrl` QoS，:609-658）→ `SetUidGid`（:534-595：`setgroups(gidTable)` → `setresgid` → **`SetSeccompFilter`** → `setresuid`；校验 uid/gid ≥`MIN_VALID_APP_UID/GID=10000`；扩展 TLV "uid"（UserId）时 `SetUserId`；HAP_DEBUGGABLE+开发者模式 `prctl(PR_SET_DUMPABLE,1)`）→ `SetAppAgentId` → `SetFileDescriptors`（stdin/out/err → /dev/null，:660-691）→ `SetCapabilities`（capset 三集；GRAPHIC_PERMISSION_CHECK 下按 `g_permissionAttrMap` 权限映射（`ohos.permission.kernel.NET_RAW`→CAP_NET_RAW 等）；NoShareFs 时 `SetAmbientCapabilities`（CAP_DAC_OVERRIDE/CAP_FOWNER），:166-312）→ `SetSelinuxCon`（`modules/common/appspawn_adapter.cpp:135-159`，HapContext.HapDomainSetcontext；native 进程要求开发者模式）→（native）`InitSecCompClientEnhance`。前置 STAGE_CHILD_PRE_COLDBOOT 链（HOOK_PRIO_HIGHEST 顺序）：`SpawnInitSpawningEnv`（SetProcessName、`ClearEnvironment`（解阻塞 SIGCHLD/SIGTERM、关 forkCtx 读端）、`ResetParamSecurityLabel`、`SetAppAccessToken`（`SetSelfTokenID`；nweb/isolated 用 TokenIdKit.GetRenderTokenID）、`SpawnSetPreInstalledFlag`，:758-774）→ `SetFdEnv`（AppFd 的 fd 写环境变量 `APPSPAWN_FD_<name>`，:932-972）→ `SpawnSetAppEnv`（AppEnv 扩展 JSON → setenv + `InitAppCommonEnv` 设 USER=uid）。注意：`RecordStartTime` 不属于 PRE_COLDBOOT 链，它注册于 STAGE_CHILD_PRE_RUN（`appspawn_common.c:1010`），是孵化完成后的收尾 hook |
 | 关键流程 | 其余 STAGE_CHILD_EXECUTE 参与者：`SpawnEnableCache`（libc mallopt M_TCACHE_PERFORMANCE_MODE + `SetInternetPermission`）、`SetAppSandboxProperty`（沙箱）、`SpawnSetEncapsPermissions`（/dev/encaps ioctl 进程类型/权限/标志，magic 'E'）、`AsanSpawnInitSpawningEnv`（LD_PRELOAD/ASAN_OPTIONS 等）；STAGE_CHILD_POST_RELY：`SpawnComplete`（InitDebugParams dlopen libhidebug.so） |
 
 ### 使用方式（Usage）
@@ -256,15 +256,15 @@ appspawn 部件核心技术框架和机制的知识定义，涵盖价值认知�
 | 子维度 | 内容 |
 |---|---|
 | 核心类 | `RebuildTlvEntry`（两阶段构建器节点，`modules/spm/tlv_builder.h`）；`AplLevel`/`SpmErrorCode`（spm.h） |
-| 核心成员 | `AppSpawningCtx.spmRefAdded`/`AppSpawnedProcessInfo.spmRefAdded`；`MAX_KERNEL_PERMISSIONS=256/MAX_PERM_SIZE=8192` 等容量常量 |
+| 核心成员 | `AppSpawningCtx.spmRefAdded`/`AppSpawnedProcess.spmRefAdded`；`MAX_KERNEL_PERMISSIONS=256/MAX_PERM_SIZE=8192` 等容量常量 |
 | 核心方法 | `RebuildMessageFromSPM/OnMessageRebuildFromSPM/OnSpawnAbortUpdateRefCount/OnAppExitUpdateRefCount/SpmPreloadHook/RunModeToSpawnId/GetSpawnId/IncreaseRefCounts/GetAndValidateSpmData`（`modules/spm/spm.c`）；`CreateTlvEntry/AddStandardTlv/AddExtTlv/WriteTlvEntriesToBuffer`（`modules/spm/tlv_builder.c`）；`GetPermissionNodeByOpcode/GetSpawnFlagIndexesFromPermissionBitmap`（`modules/spm/spm_permission.c`） |
 
 ### 约束与限制（Constraints）
 | 子维度 | 内容 |
 |---|---|
 | 系统限制 | 依赖内核 SPM 与 access_token 接口；Linux 主机（isLinux）路径全部跳过 |
-| 并发约束 | 位图状态随上下文流转（AppSpawningCtx→AppSpawnedProcessInfo），单线程内闭环 |
-| 安全约束 | 安全错误（-3/-4）必须中止孵化；递减失败不得清位（会二次递减）；重建失败回退原消息时不得放宽校验 |
+| 并发约束 | 位图状态随上下文流转（AppSpawningCtx→AppSpawnedProcess），单线程内闭环 |
+| 安全约束 | 安全错误（-3/-4）必须中止孵化；abort 路径递减循环后整体清零、app-exit 路径逐位成功后清（防二次递减）；重建失败回退原消息时不得放宽校验 |
 
 ## 解锁挂载三级机制（unlock mount 一级/二级/三级）
 
@@ -321,7 +321,7 @@ appspawn 部件核心技术框架和机制的知识定义，涵盖价值认知�
 ### 代码关联（Code）
 | 子维度 | 内容 |
 |---|---|
-| 核心类 | `AppSpawnedProcessInfo`（台账）；hisysevent 事件名宏（`modules/sysevent/hisysevent_adapter.h:90-117`） |
+| 核心类 | `AppSpawnedProcess`（台账）；hisysevent 事件名宏（`modules/sysevent/hisysevent_adapter.h:90-117`） |
 | 核心成员 | 阈值 `SPAWN_DURATION=200ms/SPAWN_COLDRUN_DURATION=5s/FUNC_REPORT_DURATION=20ms/DURATION_TIMER_TIMEOUT=24h`；`MAX_DIED_PROCESS_COUNT=5` |
 | 核心方法 | `ProcessSignal/HandleDiedPid/SetKillReasonFromStatus/WriteSignalInfoToFd/StopAppSpawn/ProcessTerminationStatusMsg`（`standard/appspawn_service.c`、`appspawn_appmgr.c`）；`ReportSpawnChildProcessFail/ReportMountFail/ReportKeyEvent/ReportAbnormalDuration/AddStatisticEventInfo/AppSpawnHiSysEventWrite`（`modules/sysevent/hisysevent_adapter.cpp`）；`KillReasonReportHook`（`modules/common/appspawn_kill_reason.c`） |
 
@@ -344,7 +344,7 @@ appspawn 部件核心技术框架和机制的知识定义，涵盖价值认知�
 | 子维度 | 内容 |
 |---|---|
 | 核心机制 | 编译（`standard/BUILD.gn`）：5 个 target 共享同一组源文件（appspawn_server.c/appspawn_appmgr.c/appspawn_fd_manager.c/appspawn_kickdog.c/appspawn_main.c/appspawn_msgmgr.c/appspawn_service.c + appspawn_trace.cpp + modules/modulemgr/appspawn_modulemgr.c），仅 define 不同：appspawn（无宏，含 APPSPAWN_SUPPORT_PREFORK/HISYSEVENT/CODE_SIGNATURE/WITH_SELINUX）、nwebspawn（NWEB_SPAWN）、nativespawn（NATIVE_SPAWN）、cjappspawn（CJAPP_SPAWN）、hybridspawn（HYBRID_SPAWN）；全部启用 CFI 与 pac_ret，导出面经 `libappspawn_stub_versionscript` 限定；另有 `appspawn_helper`（APPSPAWN_HELPER 共享库）与 `pid_ns_init`。运行期（`standard/appspawn_main.c:31-45`）：`g_appSpawnStartArgTemplate`（CJAPP 用 `g_appCJSpawnStartArgTemplate`）把 serverName 映射为 `{mode, moduleType, socketName, serverName, initArg}`（如 "app_cold"→MODE_FOR_APP_COLD_RUN/冷启动 initArg=0 需 argc≥10）；`main`（:101-165）取 `argv[MODE_VALUE_INDEX=2]` 查表（`GetAppSpawnStartArg`），编译宏决定默认项 |
-| 关键流程 | 各变体 init 配置：appspawn.cfg（boot 拉起、critical [1,4,240]）、nwebspawn.cfg（条件启动：bootevent.boot.completed / web 引擎安装后 reset）、nativespawn.cfg/cjappspawn.cfg（ondemand，`-mode appspawn`）、hybridspawn.cfg（ondemand + `persist.appspawn.hybridspawn.enable` 控制）、appspawndf.cfg（DF 变体：复用 appspawn 二进制 + LD_PRELOAD libdfmalloc2，socket AppSpawndf，客户端 `AppSpawnClientSendMsgDfControl` 白名单分流） |
+| 关键流程 | 各变体 init 配置：appspawn.cfg（boot 拉起、critical [1,4,240]）、nwebspawn.cfg（条件启动：bootevent.boot.completed / web 引擎安装后 reset）、nativespawn.cfg/cjappspawn.cfg（ondemand，`-mode appspawn`）、hybridspawn.cfg（ondemand：`persist.appspawn.hybridspawn.enable=true` 且 `persist.appspawn.hybridspawn.unified=false` 时启动，stop 条件为 `enable=false`；`unified` 仅被 ace_adapter 用于预载语言选择，不门控 cfg）、appspawndf.cfg（DF 变体：复用 appspawn 二进制 + LD_PRELOAD libdfmalloc2，socket AppSpawndf，客户端 `AppSpawnClientSendMsgDfControl` 白名单分流） |
 
 ### 使用方式（Usage）
 | 子维度 | 内容 |

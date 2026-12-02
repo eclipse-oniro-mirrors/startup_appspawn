@@ -16,6 +16,7 @@
 #include <grp.h>
 #include <inttypes.h>
 #include <limits.h>
+#include <signal.h>
 #include <linux/ioctl.h>
 #include <sys/capability.h>
 #include <stdbool.h>
@@ -41,6 +42,8 @@
 
 #include "appspawn_adapter.h"
 #include "appspawn_hook.h"
+#include "spawn_primitives.h"
+#include "spawn_policy.h"
 #include "appspawn_service.h"
 #include "appspawn_msg.h"
 #include "appspawn_manager.h"
@@ -51,6 +54,7 @@
 #include "parameter.h"
 #include "securec.h"
 #include "cJSON.h"
+#include "appspawn_error.h"
 #ifdef APPSPAWN_HISYSEVENT
 #include "hisysevent_adapter.h"
 #endif
@@ -67,6 +71,7 @@
 #endif
 #ifdef WITH_SELINUX
 #include "selinux/selinux.h"
+#include "policycoreutils.h"
 #endif
 
 #define PROVISION_TYPE_DEBUG "debug"
@@ -78,7 +83,11 @@
 #define PID_NS_INIT_GID 100000
 #define PREINSTALLED_HAP_FLAG 0x01 // hapFlags 0x01: SELINUX_HAP_RESTORECON_PREINSTALLED_APP in selinux
 #define MIN_VALID_APP_UID 10000
+#define MIN_VALID_SHARED_UID 100
+#define MIN_VALID_SHARED_GID 100
 #define MIN_VALID_APP_GID 10000
+#define MIN_ISOLATED_UID 110000
+#define MAX_ISOLATED_UID 119999
 #define APP_SIGN_TYPE_DEFAULT "none"
 #define XPM_DEV_PATH "/dev/xpm"
 #define XPM_SET_JITFORT_ENABLE _IOW('x', 0x3, unsigned long)
@@ -106,15 +115,38 @@ int __attribute__((weak)) SetUserId(char *userIdStr)
     return 0;
 }
 
+static const uint64_t g_subspawnCapabilityMask = CAP_TO_MASK(CAP_SETUID) |
+    CAP_TO_MASK(CAP_SETGID) | CAP_TO_MASK(CAP_KILL);
 void __attribute__((weak)) SetAgentIdFromMsg(const AppSpawningCtx *property)
 {
     APPSPAWN_LOGV("SetAgentIdFromMsg is not implemented (weak stub), agentId is NOT written to kernel");
     return;
 }
 
-static int SetProcessName(const AppSpawnMgr *content, const AppSpawningCtx *property)
+int __attribute__((weak)) SetAppUid(uint32_t appUid)
 {
+    APPSPAWN_LOGV("SetAppUid called (weak implementation)");
+    return 0;
+}
+
+int __attribute__((weak)) GetAppUid(uint32_t *appUid)
+{
+    APPSPAWN_LOGV("GetAppUid called (weak implementation)");
+    return 0;
+}
+
+APPSPAWN_STATIC int SetProcessName(const AppSpawnMgr *content, const AppSpawningCtx *property)
+{
+    char subspawnName[MAX_LEN_SHORT_NAME] = {0};
     const char *processName = GetProcessName(property);
+    if (IsSubspawnInstanceCreate(content, property)) {
+        const AppSpawnMsgDacInfo *dacInfo = GetAppProperty(property, TLV_DAC_INFO);
+        APPSPAWN_CHECK(dacInfo != NULL, return APPSPAWN_TLV_NONE, "Missing subspawn DAC info");
+        int ret = snprintf_s(subspawnName, sizeof(subspawnName), sizeof(subspawnName) - 1,
+            SUBSPAWN_SERVER_NAME "_%u", dacInfo->uid % UID_BASE);
+        APPSPAWN_CHECK(ret > 0, return APPSPAWN_SYSTEM_ERROR, "Failed to format subspawn process name");
+        processName = subspawnName;
+    }
     APPSPAWN_CHECK(processName != NULL, return -EINVAL, "Can not get process name");
     // 解析时已经检查
     size_t len = strlen(processName);
@@ -223,7 +255,7 @@ static int SetAmbientCapability(int cap)
     return 0;
 }
 
-APPSPAWN_STATIC int SetAmbientCapabilities(const AppSpawningCtx *property, uint64_t extAmbientCaps)
+APPSPAWN_STATIC int SetAppAmbientCapabilities(const AppSpawningCtx *property, uint64_t extAmbientCaps)
 {
     if (!IsNoShareFsEnable()) {
         return 0;
@@ -256,29 +288,33 @@ static bool NeedExtPerm(const AppSpawnMgr *content, const AppSpawningCtx *proper
 {
     return IsNoShareFsEnable() &&
         !CheckAppMsgFlagsSet(property, APP_FLAGS_ISOLATED_SANDBOX_TYPE) &&
-        (IsAppSpawnMode(content) || IsNativeSpawnMode(content));
+        (IsAppSpawnMode(content) || IsNativeSpawnMode(content) || IsSubSpawnMode(content));
 }
 
-APPSPAWN_STATIC int SetCapabilities(const AppSpawnMgr *content, const AppSpawningCtx *property)
+static int SetSubspawnAmbientCapabilities(void)
 {
-    // init cap
-    struct __user_cap_header_struct capHeader;
-    bool isRet = memset_s(&capHeader, sizeof(capHeader), 0, sizeof(capHeader)) != EOK;
-    APPSPAWN_CHECK(!isRet, return -EINVAL, "Failed to memset cap header");
+    APPSPAWN_CHECK(prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_CLEAR_ALL, 0, 0, 0) == 0,
+        return APPSPAWN_SUBSPAWN_PRESET_FAILED, "Failed to clear subspawn ambient capabilities");
+    const int retained[] = {CAP_SETUID, CAP_SETGID, CAP_KILL};
+    for (size_t i = 0; i < ARRAY_LENGTH(retained); ++i) {
+        APPSPAWN_CHECK(SetAmbientCapability(retained[i]) == 0,
+            return APPSPAWN_SUBSPAWN_PRESET_FAILED, "Failed to preserve subspawn exec capabilities");
+    }
+    return 0;
+}
 
-    capHeader.version = _LINUX_CAPABILITY_VERSION_3;
-    capHeader.pid = 0;
-    struct __user_cap_data_struct capData[2];
-    isRet = memset_s(&capData, sizeof(capData), 0, sizeof(capData)) != EOK;
-    APPSPAWN_CHECK(!isRet, return -EINVAL, "Failed to memset cap data");
-    bool needExtPerm = NeedExtPerm(content, property);
+APPSPAWN_STATIC int SetAppCapabilities(const AppSpawnMgr *content, const AppSpawningCtx *property)
+{
+    bool creatingInstance = IsSubspawnInstanceCreate(content, property);
+    const SpawnPolicy *pl = ResolvePolicy(property);
+    const bool isDaemonCaps = (pl->capsFrom == POLICY_SRC_SUDO) && !creatingInstance;
+    bool needExtPerm = !creatingInstance && !isDaemonCaps && NeedExtPerm(content, property);
     uint64_t extAmbientCaps = 0;
     uint64_t extPermCaps = 0;
     if (needExtPerm) {
         extPermCaps = GetExtPermCaps(property, &extAmbientCaps);
     }
-
-    // init inheritable permitted effective zero
+    // compute capability mask (app policy); mechanism lives in spawn_primitives.h (same module)
 #ifdef GRAPHIC_PERMISSION_CHECK
     u_int64_t baseCaps = 0;
     if (needExtPerm) {
@@ -287,26 +323,33 @@ APPSPAWN_STATIC int SetCapabilities(const AppSpawnMgr *content, const AppSpawnin
         baseCaps |= CheckAppMsgFlagsSet(property, APP_FLAGS_SET_CAPS_FOWNER) ? CAP_TO_MASK(CAP_FOWNER) : 0;
         baseCaps |= extPermCaps;
     }
-    const uint64_t inheriTable = baseCaps;
-    const uint64_t permitted = baseCaps;
-    const uint64_t effective = baseCaps;
+    const uint64_t inheriTable = isDaemonCaps ? pl->capsMask : baseCaps;
+    const uint64_t permitted = isDaemonCaps ? pl->capsMask : baseCaps;
+    const uint64_t effective = isDaemonCaps ? pl->capsMask : baseCaps;
 #else
-    const uint64_t inheriTable = 0x3fffffffff;
-    const uint64_t permitted = 0x3fffffffff;
-    const uint64_t effective = 0x3fffffffff;
+    const uint64_t inheriTable = isDaemonCaps ? pl->capsMask : 0x3fffffffff;
+    const uint64_t permitted = isDaemonCaps ? pl->capsMask : 0x3fffffffff;
+    const uint64_t effective = isDaemonCaps ? pl->capsMask : 0x3fffffffff;
 #endif
-    capData[0].inheritable = (__u32)(inheriTable);
-    capData[1].inheritable = (__u32)(inheriTable >> BITLEN32);
-    capData[0].permitted = (__u32)(permitted);
-    capData[1].permitted = (__u32)(permitted >> BITLEN32);
-    capData[0].effective = (__u32)(effective);
-    capData[1].effective = (__u32)(effective >> BITLEN32);
-    isRet = capset(&capHeader, &capData[0]) != 0;
-    APPSPAWN_CHECK(!isRet, return -errno, "Failed to capset errno: %{public}d", errno);
+    int ret;
+    if (creatingInstance) {
+        ret = SetCapabilities(g_subspawnCapabilityMask, g_subspawnCapabilityMask, g_subspawnCapabilityMask);
+    } else {
+        ret = SetCapabilities(inheriTable, permitted, effective);
+    }
+    APPSPAWN_CHECK(ret == 0, return creatingInstance ? APPSPAWN_SUBSPAWN_PRESET_FAILED : ret,
+        "Failed to capset via primitive, ret: %{public}d", ret);
 
-    if (needExtPerm) {
-        isRet = SetAmbientCapabilities(property, extAmbientCaps);
+    if (creatingInstance) {
+        ret = SetSubspawnAmbientCapabilities();
+        APPSPAWN_CHECK_ONLY_EXPER(ret == 0, return ret);
+    } else if (needExtPerm) {
+        bool isRet = SetAppAmbientCapabilities(property, extAmbientCaps);
         APPSPAWN_CHECK(!isRet, return -1, "Failed to set ambient");
+    }
+    if (isDaemonCaps) {
+        ret = SetAmbientCapabilities(pl->capsMask);
+        APPSPAWN_CHECK(ret == 0, return ret, "SetAmbientCapabilities(daemon) failed: %{public}d", ret);
     }
     return 0;
 }
@@ -417,6 +460,10 @@ APPSPAWN_STATIC int SetNWebXpmConfig(void)
 
 APPSPAWN_STATIC int SetXpmConfig(const AppSpawnMgr *content, const AppSpawningCtx *property)
 {
+    const SpawnPolicy *pl = ResolvePolicy(property);
+    if (!pl->xpmEnable) {
+        return 0;
+    }
 #ifdef CODE_SIGNATURE_ENABLE
     // nwebspawn no permission set xpm config
     if (IsNWebSpawnMode(content)) {
@@ -531,46 +578,94 @@ APPSPAWN_STATIC void GetExtPermGids(const AppSpawningCtx *property,
     cJSON_Delete(extInfoJson);
 }
 
-APPSPAWN_STATIC int SetUidGid(const AppSpawnMgr *content, const AppSpawningCtx *property)
+/*
+ * @brief Compatibility for the caller not passing appUid: fallback to uid when appUid is 0.
+ *        Invalid non-zero values are rejected by SetAppUidGid, not fixed here.
+ */
+
+APPSPAWN_STATIC int NormalizeDacAppUid(AppSpawnMgr *content, AppSpawningCtx *property)
+{
+    UNUSED(content);
+    AppSpawnMsgDacInfo *dacInfo = (AppSpawnMsgDacInfo *)GetAppProperty(property, TLV_DAC_INFO);
+    if (dacInfo != NULL && dacInfo->appUid == 0) {
+        APPSPAWN_LOGI("NormalizeDacAppUid: appUid not set, fallback to uid=%{public}u for %{public}s",
+            dacInfo->uid, GetProcessName(property));
+        dacInfo->appUid = dacInfo->uid;
+    }
+    return 0;
+}
+
+static bool IsValidDacInfo(const AppSpawningCtx *property, const AppDacInfo *dacInfo)
+{
+    uint32_t minUid = IsShareUidApp(property) ? MIN_VALID_SHARED_UID : MIN_VALID_APP_UID;
+    uint32_t minGid = IsShareUidApp(property) ? MIN_VALID_SHARED_GID : MIN_VALID_APP_GID;
+    return (dacInfo->appUid >= MIN_VALID_APP_UID && dacInfo->appUid < UINT32_MAX) &&
+        (dacInfo->uid >= minUid && dacInfo->uid < UINT32_MAX) &&
+        (dacInfo->gid >= minGid && dacInfo->gid < UINT32_MAX) &&
+        (dacInfo->gidCount <= APP_MAX_GIDS);
+}
+
+APPSPAWN_STATIC int SetAppUidGid(const AppSpawnMgr *content, const AppSpawningCtx *property)
 {
     const char *processName = GetProcessName(property);
     APPSPAWN_CHECK(processName != NULL, return APPSPAWN_TLV_NONE, "Can not get process name");
     AppSpawnMsgDacInfo *dacInfo = (AppSpawnMsgDacInfo *)GetAppProperty(property, TLV_DAC_INFO);
     APPSPAWN_CHECK(dacInfo != NULL, return APPSPAWN_TLV_NONE,
         "No tlv %{public}d in msg %{public}s", TLV_DAC_INFO, processName);
-    APPSPAWN_CHECK(dacInfo->uid >= MIN_VALID_APP_UID && dacInfo->uid < UINT32_MAX &&
-        dacInfo->gid >= MIN_VALID_APP_GID && dacInfo->gid < UINT32_MAX && dacInfo->gidCount <= APP_MAX_GIDS,
+    APPSPAWN_CHECK(IsValidDacInfo(property, dacInfo),
 #ifdef APPSPAWN_HISYSEVENT
         ReportSpawnChildProcessFail(processName, ERR_APPSPAWN_MSG_PARAM_INVALID, APPSPAWN_MSG_INVALID);
 #endif
         return APPSPAWN_MSG_INVALID,
-        "uid %{public}u or gid %{public}u gidCount %{public}u is invalid",
-        dacInfo->uid, dacInfo->gid, dacInfo->gidCount);
+        "appUid %{public}u uid %{public}u or gid %{public}u gidCount %{public}u is invalid",
+        dacInfo->appUid, dacInfo->uid, dacInfo->gid, dacInfo->gidCount);
 
+    bool creatingInstance = IsSubspawnInstanceCreate(content, property);
+    if (IsSubSpawnMode(content) && dacInfo->uid != getuid()) {
+        uint32_t modUser = dacInfo->uid % UID_BASE;
+        APPSPAWN_CHECK(getuid() / UID_BASE == dacInfo->uid / UID_BASE && modUser <= MAX_ISOLATED_UID &&
+            modUser >= MIN_ISOLATED_UID,
+            return APPSPAWN_MSG_INVALID, "Subspawn uid %{public}u is outside the isolated range", dacInfo->uid);
+    }
     // append gids configured per-permission (gated same as cap path)
-    if (NeedExtPerm(content, property)) {
+    if (!creatingInstance && NeedExtPerm(content, property)) {  // SUBSPAWN cerating
         GetExtPermGids(property, dacInfo->gidTable, &dacInfo->gidCount, APP_MAX_GIDS);
     }
 
     // set gids
-    int ret = setgroups(dacInfo->gidCount, (const gid_t *)(&dacInfo->gidTable[0]));
+    int ret = creatingInstance ? setgroups(0, NULL) :
+        setgroups(dacInfo->gidCount, (const gid_t *)(&dacInfo->gidTable[0]));
     APPSPAWN_CHECK(ret == 0, return errno,
         "setgroups failed: %{public}d, gids.size=%{public}u", errno, dacInfo->gidCount);
 
-    // set gid
-    ret = setresgid(dacInfo->gid, dacInfo->gid, dacInfo->gid);
-    APPSPAWN_CHECK(ret == 0, return errno, "setgid(%{public}u) failed: %{public}d", dacInfo->gid, errno);
+    const SpawnPolicy *pl = ResolvePolicy(property);
+    if (pl->uidFrom == POLICY_SRC_FIXED) {
+        // init/services/modules/seccomp/seccomp_policy/spawn.seccomp.policy
+        if (pl->uid != getuid() || pl->gid != getgid()) {
+            APPSPAWN_LOGE("daemon uid/gid(%{public}u/%{public}u) differs from appspawn identity, "
+                "not supported by spawn.seccomp.policy", pl->uid, pl->gid);
+            return APPSPAWN_ARG_INVALID;
+        }
+    } else {
+        // set gid
+        ret = setresgid(dacInfo->gid, dacInfo->gid, dacInfo->gid);
+        APPSPAWN_CHECK(ret == 0, return errno, "setgid(%{public}u) failed: %{public}d", dacInfo->gid, errno);
 
-    StartAppspawnTrace("SetSeccompFilter");
-    ret = SetSeccompFilter(content, property);
-    FinishAppspawnTrace();
-    APPSPAWN_CHECK(ret == 0, return ret, "Failed to set setSeccompFilter");
+        StartAppspawnTrace("SetSeccompFilter");
+        ret = SetSeccompFilter(content, property);
+        FinishAppspawnTrace();
+        APPSPAWN_CHECK(ret == 0, return ret, "Failed to set setSeccompFilter");
 
-    /* If the effective user ID is changed from 0 to nonzero,
-     * then all capabilities are cleared from the effective set
-     */
-    ret = setresuid(dacInfo->uid, dacInfo->uid, dacInfo->uid);
-    APPSPAWN_CHECK(ret == 0, return errno, "setuid(%{public}u) failed: %{public}d", dacInfo->uid, errno);
+        /* If the effective user ID is changed from 0 to nonzero,
+        * then all capabilities are cleared from the effective set
+        */
+        ret = setresuid(dacInfo->uid, dacInfo->uid, dacInfo->uid);
+        APPSPAWN_CHECK(ret == 0, return errno, "setuid(%{public}u) failed: %{public}d", dacInfo->uid, errno);
+
+        if (creatingInstance) {
+            return 0;
+        }
+    }
 
     char *userIdStr = (char *)GetAppSpawnMsgExtInfo(property->message, MSG_EXT_NAME_USERID, NULL);
     if (userIdStr != NULL) {
@@ -578,6 +673,10 @@ APPSPAWN_STATIC int SetUidGid(const AppSpawnMgr *content, const AppSpawningCtx *
         ret = SetUserId(userIdStr);
         APPSPAWN_CHECK_ONLY_LOGW(ret == 0, "SetUserId(%{public}s) failed", userIdStr);
     }
+
+    // Set appUid to kernel after setresuid.
+    ret = SetAppUid(dacInfo->appUid);
+    APPSPAWN_CHECK_ONLY_LOGW(ret == 0, "SetAppUid(%{public}u) failed", dacInfo->appUid);
 
     /* The setenv operation should be performed after the final SetProcessName. This is because the HiLog module
      * uses the HAP_DEBUGGABLE env as the basis for determining whether the application process name has been set.
@@ -599,7 +698,7 @@ APPSPAWN_STATIC int SetAppAgentId(AppSpawnMgr *content, AppSpawningCtx *property
     if (!IsNoShareFsEnable()) {
         return 0;
     }
-    if(!IsAppSpawnMode(content) && !IsNativeSpawnMode(content)) {
+    if(!IsAppSpawnMode(content) && !IsNativeSpawnMode(content) && !IsSubSpawnMode(content)) {
         return 0;
     }
     SetAgentIdFromMsg(property);
@@ -638,6 +737,13 @@ static void SetProcessQos(void)
 
 APPSPAWN_STATIC int SetSchedPriority(const AppSpawnMgr *content, const AppSpawningCtx *property)
 {
+    if (IsSubspawnInstanceCreate(content, property)) {
+        return 0;
+    }
+    const SpawnPolicy *pl = ResolvePolicy(property);
+    if (!pl->schedEnable) {
+        return 0;  // daemon: no app scheduling
+    }
 #ifdef APPSPAWN_CHANGE_SCHED_ENABLE
     if (IsAppSpawnMode(content) || IsHybridSpawnMode(content)) {
         struct sched_param param = { 0 };
@@ -659,6 +765,10 @@ APPSPAWN_STATIC int SetSchedPriority(const AppSpawnMgr *content, const AppSpawni
 
 static int32_t SetFileDescriptors(const AppSpawnMgr *content, const AppSpawningCtx *property)
 {
+    const SpawnPolicy *pl = ResolvePolicy(property);
+    if (!pl->setFileDescriptors) {
+        return 0;
+    }
 #ifndef APPSPAWN_TEST
     // redirect stdin stdout stderr to /dev/null
     int devNullFd = open(DEVICE_NULL_STR, O_RDWR);
@@ -742,6 +852,10 @@ static int32_t WaitForDebugger(const AppSpawningCtx *property)
 
 static int SpawnSetPreInstalledFlag(AppSpawningCtx *property)
 {
+    const SpawnPolicy *pl = ResolvePolicy(property);
+    if (pl->uidFrom == POLICY_SRC_FIXED) {
+        return 0;  // daemon: no pre-installed flag
+    }
     AppSpawnMsgDomainInfo *msgDomainInfo = (AppSpawnMsgDomainInfo *)GetAppProperty(property, TLV_DOMAIN_INFO);
     APPSPAWN_CHECK(msgDomainInfo != NULL, return APPSPAWN_TLV_NONE, "No domain info in req from %{public}s",
                    GetProcessName(property));
@@ -773,9 +887,37 @@ static int SpawnInitSpawningEnv(AppSpawnMgr *content, AppSpawningCtx *property)
     return 0;
 }
 
-static int SpawnSetAppEnv(AppSpawnMgr *content, AppSpawningCtx *property)
+static int SpawnInitSubspawnEnv(AppSpawnMgr *content, AppSpawningCtx *property)
+{
+    // PrepareInstanceChild must run before any token, sandbox or privilege setup.
+    APPSPAWN_CHECK(IsSubspawnInstanceCreate(content, property) &&
+        property->subspawnFds[SUBSPAWN_MEM_FD_INDEX] >= 0 && property->subspawnFds[SUBSPAWN_PIPE_FD_INDEX] >= 0 &&
+        property->subspawnFds[SUBSPAWN_LISTEN_FD_INDEX] >= 0 &&
+        property->subspawnFds[SUBSPAWN_PIPE_FD_INDEX] == property->forkCtx.fd[1],
+        return APPSPAWN_SUBSPAWN_PRESET_FAILED, "Subspawn bootstrap descriptors were not prepared");
+    return SpawnInitSpawningEnv(content, property);
+}
+
+APPSPAWN_STATIC int SpawnSetAppEnv(AppSpawnMgr *content, AppSpawningCtx *property)
 {
     APPSPAWN_LOGV("Spawning: set appEnv");
+    // Order: InitAppCommonEnv (USER var) → SetUserLevelEnvConfig (per-user
+    // appenv.conf) → SetEnvInfo (per-app AppEnv JSON, overrides user-level).
+    // envEnable policy gate is shared by all three steps: when the policy
+    // disables env (e.g. daemon-owned), skip the whole chain. Before
+    // InitAppCommonEnv was lifted out of SetEnvInfo it sat behind this same
+    // gate (SetEnvInfo checked envEnable, then ran InitAppCommonEnv), so
+    // restoring the gate here preserves pre-refactor behavior.
+    // SetUserLevelEnvConfig and SetEnvInfo keep their own additional guards
+    // (IsAppSpawnMode / APP_FLAGS_CUSTOM_SANDBOX / AppEnv JSON presence).
+    const SpawnPolicy *pl = ResolvePolicy(property);
+    if (!pl->envEnable) {
+        return 0;
+    }
+    InitAppCommonEnv(property);
+#ifdef CUSTOM_SANDBOX
+    SetUserLevelEnvConfig(content, property);
+#endif
     int ret = SetEnvInfo(content, property);
     APPSPAWN_CHECK_ONLY_EXPER(ret == 0, return ret);
     return 0;
@@ -797,6 +939,14 @@ static int SpawnEnableCache(AppSpawnMgr *content, AppSpawningCtx *property)
 
 static void SpawnLoadSilk(const AppSpawnMgr *content, const AppSpawningCtx *property)
 {
+    if (IsSubspawnInstanceCreate(content, property) || IsSubSpawnMode(content)) {
+        APPSPAWN_LOGV("SpawnLoadSilk: subspawn create or SubSpawnMode not support");
+        return;
+    }
+    const SpawnPolicy *pl = ResolvePolicy(property);
+    if (!pl->silkEnable) {
+        return;  // daemon: no silk
+    }
     const char *processName = GetBundleName(property);
     APPSPAWN_CHECK(processName != NULL, return, "Can not get bundle name");
     (void)LoadSilkLibrary(processName);
@@ -834,7 +984,7 @@ static int SpawnSetProperties(AppSpawnMgr *content, AppSpawningCtx *property)
     ret = SetSchedPriority(content, property);
     APPSPAWN_CHECK_ONLY_EXPER(ret == 0, return ret);
 
-    ret = SetUidGid(content, property);
+    ret = SetAppUidGid(content, property);
     APPSPAWN_CHECK_ONLY_EXPER(ret == 0, return ret);
 
     ret = SetAppAgentId(content, property);
@@ -843,14 +993,16 @@ static int SpawnSetProperties(AppSpawnMgr *content, AppSpawningCtx *property)
     ret = SetFileDescriptors(content, property);
     APPSPAWN_CHECK_ONLY_EXPER(ret == 0, return ret);
 
-    ret = SetCapabilities(content, property);
+    ret = SetAppCapabilities(content, property);
     APPSPAWN_CHECK_ONLY_EXPER(ret == 0, return ret);
 
-    StartAppspawnTrace("SetSelinuxCon");
-    ret = SetSelinuxCon(content, property);
+    StartAppspawnTrace("SetAppSelinuxCon");
+    ret = SetAppSelinuxCon(content, property);
     FinishAppspawnTrace();
     APPSPAWN_CHECK_ONLY_EXPER(ret == 0, return ret);
 
+    /* WaitForDebugger and InitSecCompClientEnhance are required on both
+       subspawn CREATE and in-instance FORK paths. */
     ret = WaitForDebugger(property);
     APPSPAWN_CHECK_ONLY_EXPER(ret == 0, return ret);
 
@@ -865,6 +1017,10 @@ static int SpawnSetProperties(AppSpawnMgr *content, AppSpawningCtx *property)
 
 static int PreLoadSetSeccompFilter(AppSpawnMgr *content)
 {
+    // The CREATE child already installed the dedicated subspawn policy.
+    if (IsSubSpawnMode(content)) {
+        return 0;
+    }
     // set uid gid filetr
     int ret = SetUidGidFilter(content);
     APPSPAWN_CHECK_ONLY_EXPER(ret == 0, return ret);
@@ -880,6 +1036,12 @@ static int SpawnComplete(AppSpawnMgr *content, AppSpawningCtx *property)
 static int SpawnGetSpawningFlag(AppSpawnMgr *content, AppSpawningCtx *property)
 {
     APPSPAWN_LOGV("Spawning: prepare app %{public}s", GetProcessName(property));
+    const SpawnPolicy *pl = ResolvePolicy(property);
+    if (pl->uidFrom == POLICY_SRC_FIXED) {
+        property->client.flags &= ~APP_COLD_START;
+        property->client.flags |= content->flags;
+        return 0;
+    }
     if (CheckAppMsgFlagsSet(property, APP_FLAGS_COLD_BOOT)) {
         // check cold start
         property->client.flags |= CheckEnabled("startup.appspawn.cold.boot", "true") ? APP_COLD_START : 0;
@@ -892,6 +1054,66 @@ static int SpawnGetSpawningFlag(AppSpawnMgr *content, AppSpawningCtx *property)
     property->client.flags |= content->flags;
     return 0;
 }
+
+// Create per-user appenv dir (deviceinfo-owned) for the SA to write appenv.conf.
+// Compiled only for PC products (CUSTOM_SANDBOX); non-PC skip this hook.
+#ifdef CUSTOM_SANDBOX
+#define APPENV_DIR_USERID_MAX_LEN 16
+#define APPENV_DIR_DEDUPE_CAP 8
+static const char *g_appenvDirPrefix = "/data/service/el1/";
+static const char *g_appenvDirSuffix = "/appenv";
+static const mode_t APPENV_DIR_MODE = 0755;
+static const uid_t APPENV_DIR_OWNER_UID = 1102;  // deviceinfo
+static const gid_t APPENV_DIR_OWNER_GID = 1102;  // deviceinfo
+
+APPSPAWN_STATIC int SpawnEnsureAppenvDir(AppSpawnMgr *content, AppSpawningCtx *property)
+{
+    if (!IsAppSpawnMode(content)) {
+        return 0;
+    }
+    char *userIdStr = (char *)GetAppSpawnMsgExtInfo(property->message, MSG_EXT_NAME_USERID, NULL);
+    if (userIdStr == NULL || userIdStr[0] == '\0') {
+        APPSPAWN_LOGW("SpawnEnsureAppenvDir: userId is null, skip");
+        return 0;
+    }
+    // dedupe: scan process-level static array (PRE_FORK is serial, no lock needed)
+    static char createdUserIds[APPENV_DIR_DEDUPE_CAP][APPENV_DIR_USERID_MAX_LEN + 1] = {0};
+    static int createdCount = 0;
+    for (int i = 0; i < createdCount; i++) {
+        APPSPAWN_ONLY_EXPER(strcmp(createdUserIds[i], userIdStr) == 0, return 0);
+    }
+    char dirPath[PATH_MAX] = {0};
+    int len = snprintf_s(dirPath, sizeof(dirPath), sizeof(dirPath) - 1, "%s%s%s",
+        g_appenvDirPrefix, userIdStr, g_appenvDirSuffix);
+    APPSPAWN_CHECK(len > 0 && (size_t)len < sizeof(dirPath), return 0,
+        "SpawnEnsureAppenvDir: path too long for userId %{public}s", userIdStr);
+    // mkdir (EEXIST ok if a prior boot/restorecon created it); mode is enforced
+    // by mkdir's mode arg + process umask, no redundant chmod needed. Then
+    // restorecon (relabel to file_contexts-matched type, no-op if no rule),
+    // then chown to deviceinfo:deviceinfo. Order: mkdir → restorecon → chown
+    // — relabel must happen before chown so chown's label-affecting op (if any)
+    // doesn't race with restorecon.
+    if (mkdir(dirPath, APPENV_DIR_MODE) != 0 && errno != EEXIST) {
+        APPSPAWN_LOGE("SpawnEnsureAppenvDir: mkdir %{public}s failed: %{public}d", dirPath, errno);
+        return 0;
+    }
+#ifdef WITH_SELINUX
+    APPSPAWN_CHECK_ONLY_LOGW(Restorecon(dirPath) == 0,
+        "SpawnEnsureAppenvDir: Restorecon %{public}s failed: %{public}d", dirPath, errno);
+#endif
+    APPSPAWN_CHECK_ONLY_LOGW(chown(dirPath, APPENV_DIR_OWNER_UID, APPENV_DIR_OWNER_GID) == 0,
+        "SpawnEnsureAppenvDir: chown %{public}s failed: %{public}d", dirPath, errno);
+    APPSPAWN_LOGI("SpawnEnsureAppenvDir: ensured %{public}s (mode 0755, owner deviceinfo:deviceinfo)", dirPath);
+    if (createdCount < APPENV_DIR_DEDUPE_CAP) {
+        int copied = snprintf_s(createdUserIds[createdCount], sizeof(createdUserIds[createdCount]),
+            sizeof(createdUserIds[createdCount]) - 1, "%s", userIdStr);
+        if (copied > 0) {
+            createdCount++;
+        }
+    }
+    return 0;
+}
+#endif // CUSTOM_SANDBOX
 
 static int SpawnLoadConfig(AppSpawnMgr *content)
 {
@@ -906,7 +1128,8 @@ static int SpawnLoadConfig(AppSpawnMgr *content)
 
 static int SpawnLoadSeLinuxConfig(AppSpawnMgr *content)
 {
-    APPSPAWN_CHECK_LOGV(LoadSeLinuxConfig() == 0, return -1, "Failed to load selinux config");
+    int ret = LoadSeLinuxConfig();
+    APPSPAWN_CHECK_LOGV(ret == 0, return -1, "Failed to load selinux config");
     return 0;
 }
 
@@ -985,6 +1208,11 @@ APPSPAWN_STATIC int RecordStartTime(AppSpawnMgr *content, AppSpawningCtx *proper
     return 0;
 }
 
+enum {
+    SUBSPAWN_CAP_WORD_BITS = 32,
+    SUBSPAWN_CAP_WORDS = 2,
+};
+
 MODULE_CONSTRUCTOR(void)
 {
     APPSPAWN_LOGV("Load common module ...");
@@ -992,7 +1220,15 @@ MODULE_CONSTRUCTOR(void)
     AddPreloadHook(HOOK_PRIO_COMMON, SpawnLoadConfig);
     AddPreloadHook(HOOK_PRIO_COMMON, SpawnLoadSeLinuxConfig);
 
+    // Normalize appUid before the SPM rebuild hook; the image process path
+    // only runs BOOT_IMG hooks, so register on both stages.
+    AddAppSpawnHook(STAGE_PARENT_MSG_DECODE, HOOK_PRIO_HIGHEST - 1, NormalizeDacAppUid);
+    AddAppSpawnHook(STAGE_PARENT_BOOT_IMG, HOOK_PRIO_HIGHEST - 1, NormalizeDacAppUid);
+
     AddAppSpawnHook(STAGE_PARENT_PRE_FORK, HOOK_PRIO_HIGHEST, SpawnGetSpawningFlag);
+#ifdef CUSTOM_SANDBOX
+    AddAppSpawnHook(STAGE_PARENT_PRE_FORK, HOOK_PRIO_HIGHEST + 1, SpawnEnsureAppenvDir);
+#endif
 #ifdef CODE_SIGNATURE_ENABLE
     AddAppSpawnHook(STAGE_PARENT_PRE_FORK, HOOK_PRIO_COMMON, PreOpenXpmFd);
     AddAppSpawnHook(STAGE_SERVER_EXIT, HOOK_PRIO_HIGHEST, CloseXpmFdArgs);
@@ -1008,4 +1244,13 @@ MODULE_CONSTRUCTOR(void)
     AddAppSpawnHook(STAGE_PARENT_POST_FORK, HOOK_PRIO_HIGHEST, CloseFdArgs);
     AddAppSpawnHook(STAGE_CHILD_PRE_COLDBOOT, HOOK_PRIO_HIGHEST, SetFdEnv);
     AddAppSpawnHook(STAGE_CHILD_PRE_RUN, HOOK_PRIO_HIGHEST, RecordStartTime);
+
+    AddAppSpawnHook(STAGE_CREATE_SUBSPAWN_PRE_FORK, HOOK_PRIO_HIGHEST + 1, SpawnGetSpawningFlag);
+    AddAppSpawnHook(STAGE_CREATE_SUBSPAWN_EXECUTE, HOOK_PRIO_HIGHEST, SpawnInitSubspawnEnv);
+    AddAppSpawnHook(STAGE_CREATE_SUBSPAWN_EXECUTE, HOOK_PRIO_HIGHEST + 1, SpawnEnableCache);
+
+#ifdef APPSPAWN_HITRACE_OPTION
+    AddAppSpawnHook(STAGE_CREATE_SUBSPAWN_EXECUTE, HOOK_PRIO_COMMON, FilterAppSpawnTrace);
+#endif
+    AddAppSpawnHook(STAGE_CREATE_SUBSPAWN_EXECUTE, HOOK_PRIO_PROPERTY, SpawnSetProperties);
 }

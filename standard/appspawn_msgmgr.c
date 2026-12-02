@@ -13,9 +13,12 @@
  * limitations under the License.
  */
 
+#include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "appspawn.h"
@@ -182,6 +185,59 @@ AppSpawnMsgNode *RebuildAppSpawnMsgNode(AppSpawnMsgNode *message, AppSpawnedProc
     return NULL;
 }
 
+#define DAEMON_BIN_PATH_ROOT "/data/storage/el1/bundle/libs/"
+#if defined(__aarch64__)
+#define DAEMON_BIN_ABI "arm64"
+#elif defined(__arm__)
+#define DAEMON_BIN_ABI "arm"
+#elif defined(__x86_64__)
+#define DAEMON_BIN_ABI "x86_64"
+#else
+#define DAEMON_BIN_ABI "riscv64"
+#endif
+
+static bool IsDaemonBinPathPrefixAllowed(const char *binPath, uint32_t len)
+{
+    if (binPath == NULL || len == 0 || len >= PATH_MAX) {
+        return false;
+    }
+    size_t rootLen = strlen(DAEMON_BIN_PATH_ROOT);
+    if (len <= rootLen || memcmp(binPath, DAEMON_BIN_PATH_ROOT, rootLen) != 0) {
+        return false;
+    }
+
+    const size_t abiLen = strlen(DAEMON_BIN_ABI);
+    return len > rootLen + abiLen + 1 &&
+        memcmp(binPath + rootLen, DAEMON_BIN_ABI, abiLen) == 0 &&
+        binPath[rootLen + abiLen] == '/';
+}
+
+APPSPAWN_STATIC int CheckDaemonSpawnMsg(const AppSpawnMsgNode *message)
+{
+    AppSpawnContent *content = GetAppSpawnContent();
+    if (content != NULL && !IsAppSpawnMode((AppSpawnMgr *)content)) {
+        APPSPAWN_LOGE("daemon spawn request rejected: not appspawn mode");
+        return APPSPAWN_MSG_INVALID;
+    }
+
+    APPSPAWN_CHECK(IsNoShareFsEnable(), return APPSPAWN_MSG_INVALID, "Current platform not support daemon");
+
+    AppSpawnMsgDacInfo *dacInfo = (AppSpawnMsgDacInfo *)GetAppSpawnMsgInfo(message, TLV_DAC_INFO);
+    APPSPAWN_CHECK(dacInfo != NULL, return APPSPAWN_MSG_INVALID,
+        "daemon spawn request rejected: no dac info in msg");
+    APPSPAWN_CHECK(dacInfo->gidCount > 0 && dacInfo->gidCount <= APP_MAX_GIDS, return APPSPAWN_MSG_INVALID,
+        "daemon spawn request rejected: invalid gid table, gidCount %{public}u", dacInfo->gidCount);
+
+    uint32_t len = 0;
+    const char *binPath = (const char *)GetAppSpawnMsgExtInfo(
+        message, MSG_EXT_NAME_DAEMON_BIN_PATH, &len);
+    APPSPAWN_CHECK(binPath != NULL && len > 0 && binPath[0] == '/', return APPSPAWN_MSG_INVALID,
+        "daemon spawn request rejected: daemon_bin_path is not an absolute path");
+    APPSPAWN_CHECK(IsDaemonBinPathPrefixAllowed(binPath, len), return APPSPAWN_MSG_INVALID,
+        "daemon spawn request rejected: daemon_bin_path outside allowlist, len=%{public}u", len);
+    return 0;
+}
+
 int CheckAppSpawnMsg(const AppSpawnMsgNode *message)
 {
     APPSPAWN_CHECK_ONLY_EXPER(message != NULL, return APPSPAWN_MSG_INVALID);
@@ -210,17 +266,26 @@ int CheckAppSpawnMsg(const AppSpawnMsgNode *message)
             return APPSPAWN_MSG_INVALID;
         }
     }
+
+    if (IsDaemonBinMsg(message)) {
+        return CheckDaemonSpawnMsg(message);
+    }
     return 0;
 }
 
 static int CheckExtTlvInfo(const AppSpawnTlv *tlv, uint32_t remainLen)
 {
     AppSpawnTlvExt *tlvExt = (AppSpawnTlvExt *)(tlv);
+    APPSPAWN_CHECK(tlvExt->tlvLen >= sizeof(AppSpawnTlvExt), return APPSPAWN_MSG_INVALID,
+        "Invalid ext tlv type: %{public}u tlvLen: %{public}u", tlvExt->tlvType, tlvExt->tlvLen);
+    APPSPAWN_CHECK(strnlen(tlvExt->tlvName, sizeof(tlvExt->tlvName)) < sizeof(tlvExt->tlvName),
+        return APPSPAWN_MSG_INVALID, "Invalid ext tlv name not terminated, type: %{public}u", tlvExt->tlvType);
     APPSPAWN_LOGV("Recv type [%{public}s %{public}u] real len: %{public}u",
         tlvExt->tlvName, tlvExt->tlvLen, tlvExt->dataLen);
-    if (tlvExt->dataLen > tlvExt->tlvLen - sizeof(AppSpawnTlvExt)) {
-        APPSPAWN_LOGE("Invalid tlv [%{public}s %{public}u] real len: %{public}u %{public}zu",
-            tlvExt->tlvName, tlvExt->tlvLen, tlvExt->dataLen, sizeof(AppSpawnTlvExt));
+    uint32_t availLen = tlvExt->tlvLen - sizeof(AppSpawnTlvExt);
+    if (tlvExt->dataLen > availLen) {
+        APPSPAWN_LOGE("Invalid tlv [%{public}s %{public}u] real len: %{public}u %{public}u",
+            tlvExt->tlvName, tlvExt->tlvLen, tlvExt->dataLen, availLen);
         return APPSPAWN_MSG_INVALID;
     }
     return 0;
@@ -228,6 +293,9 @@ static int CheckExtTlvInfo(const AppSpawnTlv *tlv, uint32_t remainLen)
 
 static int CheckMsgTlv(const AppSpawnTlv *tlv, uint32_t remainLen)
 {
+    APPSPAWN_CHECK(tlv->tlvLen >= sizeof(AppSpawnTlv), return APPSPAWN_MSG_INVALID,
+        "Invalid tlv %{public}d tlvLen: %{public}u", tlv->tlvType, tlv->tlvLen);
+    uint32_t availLen = tlv->tlvLen - sizeof(AppSpawnTlv);
     uint32_t tlvLen = 0;
     switch (tlv->tlvType) {
         case TLV_MSG_FLAGS:
@@ -240,15 +308,15 @@ static int CheckMsgTlv(const AppSpawnTlv *tlv, uint32_t remainLen)
             tlvLen = sizeof(AppSpawnMsgDacInfo);
             break;
         case TLV_BUNDLE_INFO:
-            APPSPAWN_CHECK((tlv->tlvLen - sizeof(AppSpawnTlv)) <= (sizeof(AppSpawnMsgBundleInfo) + APP_LEN_BUNDLE_NAME),
+            APPSPAWN_CHECK(availLen <= (sizeof(AppSpawnMsgBundleInfo) + APP_LEN_BUNDLE_NAME),
                 return APPSPAWN_MSG_INVALID, "Invalid property tlv %{public}d %{public}d ", tlv->tlvType, tlv->tlvLen);
             break;
         case TLV_OWNER_INFO:
-            APPSPAWN_CHECK((tlv->tlvLen - sizeof(AppSpawnTlv)) <= APP_OWNER_ID_LEN,
+            APPSPAWN_CHECK(availLen <= APP_OWNER_ID_LEN,
                 return APPSPAWN_MSG_INVALID, "Invalid property tlv %{public}d %{public}d ", tlv->tlvType, tlv->tlvLen);
             break;
         case TLV_DOMAIN_INFO:
-            APPSPAWN_CHECK((tlv->tlvLen - sizeof(AppSpawnTlv)) <= (APP_APL_MAX_LEN + sizeof(AppSpawnMsgDomainInfo)),
+            APPSPAWN_CHECK(availLen <= (APP_APL_MAX_LEN + sizeof(AppSpawnMsgDomainInfo)),
                 return APPSPAWN_MSG_INVALID, "Invalid property tlv %{public}d %{public}d ", tlv->tlvType, tlv->tlvLen);
             break;
         case TLV_MAX:
@@ -398,8 +466,8 @@ void DumpAppSpawnMsg(const AppSpawnMsgNode *message)
 
     AppSpawnMsgDacInfo *dacInfo = (AppSpawnMsgDacInfo *)GetAppSpawnMsgInfo(message, TLV_DAC_INFO);
     if (dacInfo != NULL) {
-        APPSPAWN_DUMP("uid:%{public}d gid:%{public}d count:%{public}d",
-            dacInfo->uid, dacInfo->gid, dacInfo->gidCount);
+        APPSPAWN_DUMP("uid:%{public}d appUid:%{public}u gid:%{public}d count:%{public}d",
+            dacInfo->uid, dacInfo->appUid, dacInfo->gid, dacInfo->gidCount);
         for (uint32_t i = 0; i < dacInfo->gidCount; i++) {
             APPSPAWN_LOGV("gid group[%{public}d]: %{public}d", i, dacInfo->gidTable[i]);
         }

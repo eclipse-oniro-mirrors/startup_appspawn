@@ -94,7 +94,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetSelinuxCon_01, TestSize.Level0)
         property = g_testHelper.GetAppProperty(clientHandle, reqHandle);
         APPSPAWN_CHECK(property != nullptr, break, "Failed to get app property");
 
-        ret = SetSelinuxCon(mgr, property);
+        ret = SetAppSelinuxCon(mgr, property);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -126,7 +126,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetSelinuxCon_02, TestSize.Level0)
         APPSPAWN_CHECK(property != nullptr, break, "Failed to get app property");
         property->client.flags |= APP_DEVELOPER_MODE;
 
-        ret = SetSelinuxCon(mgr, property);
+        ret = SetAppSelinuxCon(mgr, property);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -157,7 +157,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetSelinuxCon_03, TestSize.Level0)
         property = g_testHelper.GetAppProperty(clientHandle, reqHandle);
         APPSPAWN_CHECK(property != nullptr, break, "Failed to get app property");
 
-        ret = SetSelinuxCon(mgr, property);
+        ret = SetAppSelinuxCon(mgr, property);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -190,7 +190,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetSelinuxCon_04, TestSize.Level0)
         APPSPAWN_CHECK(property != nullptr, break, "Failed to get app property");
         EXPECT_NE(CheckAppMsgFlagsSet(property, APP_FLAGS_DEBUGGABLE), 0);
 
-        ret = SetSelinuxCon(mgr, property);
+        ret = SetAppSelinuxCon(mgr, property);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -223,7 +223,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetSelinuxCon_05, TestSize.Level0)
         APPSPAWN_CHECK(property != nullptr, break, "Failed to get app property");
         EXPECT_NE(CheckAppMsgFlagsSet(property, APP_FLAGS_DLP_MANAGER_FULL_CONTROL), 0);
 
-        ret = SetSelinuxCon(mgr, property);
+        ret = SetAppSelinuxCon(mgr, property);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -256,7 +256,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetSelinuxCon_06, TestSize.Level0)
         APPSPAWN_CHECK(property != nullptr, break, "Failed to get app property");
         EXPECT_NE(CheckAppMsgFlagsSet(property, APP_FLAGS_DLP_MANAGER_READ_ONLY), 0);
 
-        ret = SetSelinuxCon(mgr, property);
+        ret = SetAppSelinuxCon(mgr, property);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -291,7 +291,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetSelinuxCon_07, TestSize.Level0)
         EXPECT_NE(CheckAppMsgFlagsSet(property, APP_FLAGS_EXTENSION_SANDBOX), 0);
         EXPECT_NE(CheckAppMsgFlagsSet(property, APP_FLAGS_ISOLATED_SANDBOX), 0);
 
-        ret = SetSelinuxCon(mgr, property);
+        ret = SetAppSelinuxCon(mgr, property);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -324,7 +324,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetSelinuxCon_08, TestSize.Level0)
         APPSPAWN_CHECK(property != nullptr, break, "Failed to get app property");
         EXPECT_NE(CheckAppMsgFlagsSet(property, APP_FLAGS_EXTENSION_SANDBOX), 0);
 
-        ret = SetSelinuxCon(mgr, property);
+        ret = SetAppSelinuxCon(mgr, property);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -357,7 +357,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetSelinuxCon_09, TestSize.Level0)
         APPSPAWN_CHECK(property != nullptr, break, "Failed to get app property");
         EXPECT_NE(CheckAppMsgFlagsSet(property, APP_FLAGS_CUSTOM_SANDBOX), 0);
 
-        ret = SetSelinuxCon(mgr, property);
+        ret = SetAppSelinuxCon(mgr, property);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -392,7 +392,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetSelinuxCon_10, TestSize.Level0)
         APPSPAWN_CHECK(property != nullptr, break, "Failed to get app property");
         EXPECT_NE(CheckAppMsgFlagsSet(property, APP_FLAGS_ISOLATED_SELINUX_LABEL), 0);
 
-        ret = SetSelinuxCon(mgr, property);
+        ret = SetAppSelinuxCon(mgr, property);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -425,7 +425,7 @@ HWTEST_F(AppSpawnCommonTest, Nweb_Spawn_SetSelinuxCon_01, TestSize.Level0)
         property = g_testHelper.GetAppProperty(clientHandle, reqHandle);
         APPSPAWN_CHECK(property != nullptr, break, "Failed to get app property");
 
-        ret = SetSelinuxCon(mgr, property);
+        ret = SetAppSelinuxCon(mgr, property);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -458,7 +458,7 @@ HWTEST_F(AppSpawnCommonTest, Nweb_Spawn_SetSelinuxCon_02, TestSize.Level0)
         property = g_testHelper.GetAppProperty(clientHandle, reqHandle);
         APPSPAWN_CHECK(property != nullptr, break, "Failed to get app property");
 
-        ret = SetSelinuxCon(mgr, property);
+        ret = SetAppSelinuxCon(mgr, property);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -491,7 +491,7 @@ HWTEST_F(AppSpawnCommonTest, Native_Spawn_SetSelinuxCon_01, TestSize.Level0)
         APPSPAWN_CHECK(property != nullptr, break, "Failed to get app property");
         EXPECT_NE(CheckAppMsgFlagsSet(property, APP_FLAGS_ISOLATED_SANDBOX_TYPE), 0);
 
-        ret = SetSelinuxCon(mgr, property);
+        ret = SetAppSelinuxCon(mgr, property);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -526,7 +526,7 @@ HWTEST_F(AppSpawnCommonTest, Native_Spawn_SetSelinuxCon_02, TestSize.Level0)
         APPSPAWN_CHECK(property != nullptr, break, "Failed to get app property");
         EXPECT_NE(CheckAppMsgFlagsSet(property, APP_FLAGS_ISOLATED_SANDBOX_TYPE), 0);
 
-        ret = SetSelinuxCon(mgr, property);
+        ret = SetAppSelinuxCon(mgr, property);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -2616,7 +2616,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetCapabilities, TestSize.Level0)
             "Failed to create req %{public}s", NWEBSPAWN_SERVER_NAME);
         property = g_testHelper.GetAppProperty(clientHandle, reqHandle);
         APPSPAWN_CHECK_ONLY_EXPER(property != nullptr, break);
-        ret = SetCapabilities(mgr, property);
+        ret = SetAppCapabilities(mgr, property);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -2643,7 +2643,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetCapabilities_01, TestSize.Level0)
         AppSpawnReqMsgSetAppFlag(reqHandle, APP_FLAGS_ISOLATED_SANDBOX_TYPE);
         property = g_testHelper.GetAppProperty(clientHandle, reqHandle);
         APPSPAWN_CHECK_ONLY_EXPER(property != nullptr, break);
-        ret = SetCapabilities(mgr, property);
+        ret = SetAppCapabilities(mgr, property);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -2670,7 +2670,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetCapabilities_02, TestSize.Level0)
         AppSpawnReqMsgSetAppFlag(reqHandle, APP_FLAGS_ISOLATED_SANDBOX_TYPE);
         property = g_testHelper.GetAppProperty(clientHandle, reqHandle);
         APPSPAWN_CHECK_ONLY_EXPER(property != nullptr, break);
-        ret = SetCapabilities(mgr, property);
+        ret = SetAppCapabilities(mgr, property);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -2697,7 +2697,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetCapabilities_03, TestSize.Level0)
         AppSpawnReqMsgSetAppFlag(reqHandle, APP_FLAGS_ISOLATED_SANDBOX_TYPE);
         property = g_testHelper.GetAppProperty(clientHandle, reqHandle);
         APPSPAWN_CHECK_ONLY_EXPER(property != nullptr, break);
-        ret = SetCapabilities(mgr, property);
+        ret = SetAppCapabilities(mgr, property);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -2724,7 +2724,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetCapabilities_04, TestSize.Level0)
         AppSpawnReqMsgSetAppFlag(reqHandle, APP_FLAGS_DEBUGSERVER);
         property = g_testHelper.GetAppProperty(clientHandle, reqHandle);
         APPSPAWN_CHECK_ONLY_EXPER(property != nullptr, break);
-        ret = SetCapabilities(mgr, property);
+        ret = SetAppCapabilities(mgr, property);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -2751,7 +2751,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetCapabilities_05, TestSize.Level0)
         AppSpawnReqMsgSetAppFlag(reqHandle, APP_FLAGS_DEBUGSERVER);
         property = g_testHelper.GetAppProperty(clientHandle, reqHandle);
         APPSPAWN_CHECK_ONLY_EXPER(property != nullptr, break);
-        ret = SetCapabilities(mgr, property);
+        ret = SetAppCapabilities(mgr, property);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -2778,7 +2778,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetCapabilities_06, TestSize.Level0)
         AppSpawnReqMsgSetAppFlag(reqHandle, APP_FLAGS_DEBUGSERVER);
         property = g_testHelper.GetAppProperty(clientHandle, reqHandle);
         APPSPAWN_CHECK_ONLY_EXPER(property != nullptr, break);
-        ret = SetCapabilities(mgr, property);
+        ret = SetAppCapabilities(mgr, property);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -2806,7 +2806,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetCapabilities_07, TestSize.Level0)
         AppSpawnReqMsgSetAppFlag(reqHandle, APP_FLAGS_ISOLATED_SANDBOX_TYPE);
         property = g_testHelper.GetAppProperty(clientHandle, reqHandle);
         APPSPAWN_CHECK_ONLY_EXPER(property != nullptr, break);
-        ret = SetCapabilities(mgr, property);
+        ret = SetAppCapabilities(mgr, property);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -2835,7 +2835,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetCapabilities_08, TestSize.Level0)
         AppSpawnReqMsgSetAppFlag(reqHandle, APP_FLAGS_DEBUGSERVER);
         property = g_testHelper.GetAppProperty(clientHandle, reqHandle);
         APPSPAWN_CHECK_ONLY_EXPER(property != nullptr, break);
-        ret = SetCapabilities(mgr, property);
+        ret = SetAppCapabilities(mgr, property);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -2864,7 +2864,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetAmbientCapabilities_01, TestSize.Level
         AppSpawnReqMsgSetAppFlag(reqHandle, APP_FLAGS_ISOLATED_SANDBOX_TYPE);
         property = g_testHelper.GetAppProperty(clientHandle, reqHandle);
         APPSPAWN_CHECK_ONLY_EXPER(property != nullptr, break);
-        ret = SetAmbientCapabilities(property, 0);
+        ret = SetAppAmbientCapabilities(property, 0);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -2895,7 +2895,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetAmbientCapabilities_02, TestSize.Level
         AppSpawnReqMsgSetAppFlag(reqHandle, APP_FLAGS_SET_CAPS_FOWNER);
         property = g_testHelper.GetAppProperty(clientHandle, reqHandle);
         APPSPAWN_CHECK_ONLY_EXPER(property != nullptr, break);
-        ret = SetAmbientCapabilities(property, 0);
+        ret = SetAppAmbientCapabilities(property, 0);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -2926,7 +2926,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetAmbientCapabilities_03, TestSize.Level
         AppSpawnReqMsgSetAppFlag(reqHandle, APP_FLAGS_CUSTOM_SANDBOX);
         property = g_testHelper.GetAppProperty(clientHandle, reqHandle);
         APPSPAWN_CHECK_ONLY_EXPER(property != nullptr, break);
-        ret = SetAmbientCapabilities(property, 0);
+        ret = SetAppAmbientCapabilities(property, 0);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -2977,7 +2977,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetUidGid_001, TestSize.Level0)
         APPSPAWN_CHECK_ONLY_EXPER(property != nullptr, break);
 
         property->allowDumpable = false;
-        ret = SetUidGid(mgr, property);
+        ret = SetAppUidGid(mgr, property);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -3005,7 +3005,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetUidGid_002, TestSize.Level0)
         APPSPAWN_CHECK_ONLY_EXPER(property != nullptr, break);
 
         property->allowDumpable = true;
-        ret = SetUidGid(mgr, property);
+        ret = SetAppUidGid(mgr, property);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -3034,7 +3034,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetUidGid_003, TestSize.Level0)
 
         property->allowDumpable = false;
         property->client.flags = APP_DEVELOPER_MODE;
-        ret = SetUidGid(mgr, property);
+        ret = SetAppUidGid(mgr, property);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -3063,7 +3063,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetUidGid_004, TestSize.Level0)
 
         property->allowDumpable = true;
         property->client.flags = APP_DEVELOPER_MODE;
-        ret = SetUidGid(mgr, property);
+        ret = SetAppUidGid(mgr, property);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -3097,7 +3097,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetUidGid_005, TestSize.Level0)
         APPSPAWN_CHECK_ONLY_EXPER(property != nullptr, break);
 
         property->allowDumpable = false;
-        ret = SetUidGid(mgr, property);
+        ret = SetAppUidGid(mgr, property);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -3131,7 +3131,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetUidGid_006, TestSize.Level0)
         APPSPAWN_CHECK_ONLY_EXPER(property != nullptr, break);
 
         property->allowDumpable = true;
-        ret = SetUidGid(mgr, property);
+        ret = SetAppUidGid(mgr, property);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -3166,7 +3166,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetUidGid_007, TestSize.Level0)
 
         property->allowDumpable = false;
         property->client.flags = APP_DEVELOPER_MODE;
-        ret = SetUidGid(mgr, property);
+        ret = SetAppUidGid(mgr, property);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -3200,7 +3200,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetUidGid_008, TestSize.Level0)
 
         property->allowDumpable = true;
         property->client.flags = APP_DEVELOPER_MODE;
-        ret = SetUidGid(mgr, property);
+        ret = SetAppUidGid(mgr, property);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -3974,9 +3974,9 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_GetExtPermGids_007, TestSize.Level0)
 }
 
 /**
- * @brief Test SetUidGid appends perm gids when NeedExtPerm gate is open
+ * @brief Test SetAppUidGid appends perm gids when NeedExtPerm gate is open
  * Expected: gidTable gets configured gids (gate true -> GetExtPermGids runs)
- * Branch: SetUidGid NeedExtPerm == true
+ * Branch: SetAppUidGid NeedExtPerm == true
  */
 HWTEST_F(AppSpawnCommonTest, App_Spawn_SetUidGid_ExtPermGids_001, TestSize.Level0)
 {
@@ -4002,7 +4002,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetUidGid_ExtPermGids_001, TestSize.Level
         property = g_testHelper.GetAppProperty(clientHandle, reqHandle);
         APPSPAWN_CHECK(property != nullptr, break, "Failed to get property");
 
-        ret = SetUidGid(mgr, property);
+        ret = SetAppUidGid(mgr, property);
 
         AppSpawnMsgDacInfo *dacInfo = (AppSpawnMsgDacInfo *)GetAppProperty(property, TLV_DAC_INFO);
         APPSPAWN_CHECK(dacInfo != nullptr, break, "No dacInfo");
@@ -4037,7 +4037,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetAmbientCapabilities_001, TestSize.Leve
         property = g_testHelper.GetAppProperty(clientHandle, reqHandle);
         APPSPAWN_CHECK(property != nullptr, break, "Failed to get property");
 
-        ret = SetAmbientCapabilities(property, 0);
+        ret = SetAppAmbientCapabilities(property, 0);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -4067,7 +4067,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetAmbientCapabilities_002, TestSize.Leve
         property = g_testHelper.GetAppProperty(clientHandle, reqHandle);
         APPSPAWN_CHECK(property != nullptr, break, "Failed to get property");
 
-        ret = SetAmbientCapabilities(property, 0);
+        ret = SetAppAmbientCapabilities(property, 0);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -4097,7 +4097,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetAmbientCapabilities_003, TestSize.Leve
         property = g_testHelper.GetAppProperty(clientHandle, reqHandle);
         APPSPAWN_CHECK(property != nullptr, break, "Failed to get property");
 
-        ret = SetAmbientCapabilities(property, 0);
+        ret = SetAppAmbientCapabilities(property, 0);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -4128,7 +4128,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetAmbientCapabilities_004, TestSize.Leve
         property = g_testHelper.GetAppProperty(clientHandle, reqHandle);
         APPSPAWN_CHECK(property != nullptr, break, "Failed to get property");
 
-        ret = SetAmbientCapabilities(property, 0);
+        ret = SetAppAmbientCapabilities(property, 0);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -4160,7 +4160,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetAmbientCapabilities_005, TestSize.Leve
         property = g_testHelper.GetAppProperty(clientHandle, reqHandle);
         APPSPAWN_CHECK(property != nullptr, break, "Failed to get property");
 
-        ret = SetAmbientCapabilities(property, CAP_TO_MASK(CAP_NET_RAW));
+        ret = SetAppAmbientCapabilities(property, CAP_TO_MASK(CAP_NET_RAW));
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -4195,7 +4195,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetCapabilities_001, TestSize.Level0)
         property = g_testHelper.GetAppProperty(clientHandle, reqHandle);
         APPSPAWN_CHECK(property != nullptr, break, "Failed to get property");
 
-        ret = SetCapabilities(mgr, property);
+        ret = SetAppCapabilities(mgr, property);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -4233,7 +4233,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetCapabilities_002, TestSize.Level0)
         property = g_testHelper.GetAppProperty(clientHandle, reqHandle);
         APPSPAWN_CHECK(property != nullptr, break, "Failed to get property");
 
-        ret = SetCapabilities(mgr, property);
+        ret = SetAppCapabilities(mgr, property);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -4268,7 +4268,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetCapabilities_003, TestSize.Level0)
         property = g_testHelper.GetAppProperty(clientHandle, reqHandle);
         APPSPAWN_CHECK(property != nullptr, break, "Failed to get property");
 
-        ret = SetCapabilities(mgr, property);
+        ret = SetAppCapabilities(mgr, property);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -4303,7 +4303,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetCapabilities_004, TestSize.Level0)
         property = g_testHelper.GetAppProperty(clientHandle, reqHandle);
         APPSPAWN_CHECK(property != nullptr, break, "Failed to get property");
 
-        ret = SetCapabilities(mgr, property);
+        ret = SetAppCapabilities(mgr, property);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -4344,7 +4344,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetCapabilities_005, TestSize.Level0)
         property = g_testHelper.GetAppProperty(clientHandle, reqHandle);
         APPSPAWN_CHECK(property != nullptr, break, "Failed to get property");
 
-        ret = SetCapabilities(mgr, property);
+        ret = SetAppCapabilities(mgr, property);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -4377,7 +4377,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetCapabilities_006, TestSize.Level0)
         property = g_testHelper.GetAppProperty(clientHandle, reqHandle);
         APPSPAWN_CHECK(property != nullptr, break, "Failed to get property");
 
-        ret = SetCapabilities(mgr, property);
+        ret = SetAppCapabilities(mgr, property);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -4410,7 +4410,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetCapabilities_007, TestSize.Level0)
         property = g_testHelper.GetAppProperty(clientHandle, reqHandle);
         APPSPAWN_CHECK(property != nullptr, break, "Failed to get property");
 
-        ret = SetCapabilities(mgr, property);
+        ret = SetAppCapabilities(mgr, property);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -4448,7 +4448,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetCapabilities_008, TestSize.Level0)
         property = g_testHelper.GetAppProperty(clientHandle, reqHandle);
         APPSPAWN_CHECK(property != nullptr, break, "Failed to get property");
 
-        ret = SetCapabilities(mgr, property);
+        ret = SetAppCapabilities(mgr, property);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -4486,7 +4486,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetCapabilities_009, TestSize.Level0)
         property = g_testHelper.GetAppProperty(clientHandle, reqHandle);
         APPSPAWN_CHECK(property != nullptr, break, "Failed to get property");
 
-        ret = SetCapabilities(mgr, property);
+        ret = SetAppCapabilities(mgr, property);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -4524,7 +4524,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetCapabilities_010, TestSize.Level0)
         property = g_testHelper.GetAppProperty(clientHandle, reqHandle);
         APPSPAWN_CHECK(property != nullptr, break, "Failed to get property");
 
-        ret = SetCapabilities(mgr, property);
+        ret = SetAppCapabilities(mgr, property);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -4570,7 +4570,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_ExtPerm_Integration_001, TestSize.Level0)
         EXPECT_EQ(extCaps, (uint64_t)CAP_TO_MASK(CAP_NET_RAW));
 
         // Verify SetCapabilities processes the result
-        ret = SetCapabilities(mgr, property);
+        ret = SetAppCapabilities(mgr, property);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -4620,11 +4620,11 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_ExtPerm_Integration_002, TestSize.Level0)
 // ==========================================================================
 // UT Test Cases for Appspawn Abnormal Scene Hisysevent Reporting
 // Feature: HiSysEvent bigdata reporting at exception points
-// Modified functions: SetUidGid, SetAppAccessToken, AppSpawnProcessMsg
+// Modified functions: SetAppUidGid, SetAppAccessToken, AppSpawnProcessMsg
 // ==========================================================================
  
 /**
- * @brief SetUidGid with invalid uid (below MIN_VALID_APP_UID) should return APPSPAWN_MSG_INVALID
+ * @brief SetAppUidGid with invalid uid (below MIN_VALID_APP_UID) should return APPSPAWN_MSG_INVALID
  *        Branch: uid < MIN_VALID_APP_UID
  */
 HWTEST_F(AppSpawnCommonTest, App_Spawn_SetUidGid_InvalidUid_001, TestSize.Level0)
@@ -4644,22 +4644,23 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetUidGid_InvalidUid_001, TestSize.Level0
         // Set uid to invalid value (below MIN_VALID_APP_UID=10000)
         AppDacInfo dacInfo = {};
         dacInfo.uid = 1;  // invalid uid
+        dacInfo.appUid = g_testHelper.GetTestUid();  // valid appUid isolates the invalid process uid
         dacInfo.gid = g_testHelper.GetTestGid();
         dacInfo.gidCount = 0;
         ret = AppSpawnReqMsgSetAppDacInfo(reqHandle, &dacInfo);
         APPSPAWN_CHECK(ret == 0, break, "Failed to set dac info");
         property = g_testHelper.GetAppProperty(clientHandle, reqHandle);
         APPSPAWN_CHECK_ONLY_EXPER(property != nullptr, break);
-        ret = SetUidGid(mgr, property);
+        ret = SetAppUidGid(mgr, property);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
     DeleteAppSpawnMgr(mgr);
     ASSERT_EQ(ret, APPSPAWN_MSG_INVALID);
 }
- 
+
 /**
- * @brief SetUidGid with invalid gid (below MIN_VALID_APP_GID) should return APPSPAWN_MSG_INVALID
+ * @brief SetAppUidGid with invalid gid (below MIN_VALID_APP_GID) should return APPSPAWN_MSG_INVALID
  *        Branch: gid < MIN_VALID_APP_GID
  */
 HWTEST_F(AppSpawnCommonTest, App_Spawn_SetUidGid_InvalidGid_001, TestSize.Level0)
@@ -4679,13 +4680,14 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetUidGid_InvalidGid_001, TestSize.Level0
         // Set gid to invalid value (below MIN_VALID_APP_UID=10000)
         AppDacInfo dacInfo = {};
         dacInfo.uid = g_testHelper.GetTestUid();
+        dacInfo.appUid = g_testHelper.GetTestUid();  // valid appUid so the gid branch is reached
         dacInfo.gid = 1;  // invalid gid
         dacInfo.gidCount = 0;
         ret = AppSpawnReqMsgSetAppDacInfo(reqHandle, &dacInfo);
         APPSPAWN_CHECK(ret == 0, break, "Failed to set dac info");
         property = g_testHelper.GetAppProperty(clientHandle, reqHandle);
         APPSPAWN_CHECK_ONLY_EXPER(property != nullptr, break);
-        ret = SetUidGid(mgr, property);
+        ret = SetAppUidGid(mgr, property);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -4694,7 +4696,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetUidGid_InvalidGid_001, TestSize.Level0
 }
  
 /**
- * @brief SetUidGid with gidCount exceeding APP_MAX_GIDS should return APPSPAWN_MSG_INVALID
+ * @brief SetAppUidGid with gidCount exceeding APP_MAX_GIDS should return APPSPAWN_MSG_INVALID
  *        Branch: gidCount > APP_MAX_GIDS
  */
 HWTEST_F(AppSpawnCommonTest, App_Spawn_SetUidGid_InvalidGidCount_001, TestSize.Level0)
@@ -4714,13 +4716,14 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetUidGid_InvalidGidCount_001, TestSize.L
         // Set gidCount to an excessively large value
         AppDacInfo dacInfo = {};
         dacInfo.uid = g_testHelper.GetTestUid();
+        dacInfo.appUid = g_testHelper.GetTestUid();  // valid appUid so the gidCount branch is reached
         dacInfo.gid = g_testHelper.GetTestGid();
         dacInfo.gidCount = APP_MAX_GIDS + 1;  // exceed max
         ret = AppSpawnReqMsgSetAppDacInfo(reqHandle, &dacInfo);
         APPSPAWN_CHECK(ret == 0, break, "Failed to set dac info");
         property = g_testHelper.GetAppProperty(clientHandle, reqHandle);
         APPSPAWN_CHECK_ONLY_EXPER(property != nullptr, break);
-        ret = SetUidGid(mgr, property);
+        ret = SetAppUidGid(mgr, property);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -4729,7 +4732,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetUidGid_InvalidGidCount_001, TestSize.L
 }
  
 /**
- * @brief SetUidGid with uid == UINT32_MAX should return APPSPAWN_MSG_INVALID
+ * @brief SetAppUidGid with uid == UINT32_MAX should return APPSPAWN_MSG_INVALID
  *        Branch: uid >= UINT32_MAX boundary
  */
 HWTEST_F(AppSpawnCommonTest, App_Spawn_SetUidGid_UidMaxBoundary_001, TestSize.Level0)
@@ -4748,13 +4751,14 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetUidGid_UidMaxBoundary_001, TestSize.Le
         APPSPAWN_CHECK(reqHandle != INVALID_REQ_HANDLE, break, "Failed to create msg");
         AppDacInfo dacInfo = {};
         dacInfo.uid = UINT32_MAX;  // boundary value
+        dacInfo.appUid = g_testHelper.GetTestUid();  // valid appUid isolates the invalid process uid
         dacInfo.gid = g_testHelper.GetTestGid();
         dacInfo.gidCount = 0;
         ret = AppSpawnReqMsgSetAppDacInfo(reqHandle, &dacInfo);
         APPSPAWN_CHECK(ret == 0, break, "Failed to set dac info");
         property = g_testHelper.GetAppProperty(clientHandle, reqHandle);
         APPSPAWN_CHECK_ONLY_EXPER(property != nullptr, break);
-        ret = SetUidGid(mgr, property);
+        ret = SetAppUidGid(mgr, property);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -4763,14 +4767,14 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetUidGid_UidMaxBoundary_001, TestSize.Le
 }
  
 /**
- * @brief SetUidGid with NULL property should not crash
+ * @brief SetAppUidGid with NULL property should not crash
  *        Branch: processName == NULL guard
  */
 HWTEST_F(AppSpawnCommonTest, App_Spawn_SetUidGid_NullProperty_001, TestSize.Level0)
 {
     AppSpawnMgr *mgr = CreateAppSpawnMgr(MODE_FOR_APP_SPAWN);
     EXPECT_NE(mgr, nullptr);
-    int ret = SetUidGid(mgr, nullptr);
+    int ret = SetAppUidGid(mgr, nullptr);
     DeleteAppSpawnMgr(mgr);
     ASSERT_EQ(ret, APPSPAWN_TLV_NONE);
 }
@@ -4844,7 +4848,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_Hisysevent_EventNames_001, TestSize.Level
 }
  
 /**
- * @brief SetUidGid with valid uid/gid should succeed and not trigger error reporting
+ * @brief SetAppUidGid with valid uid/gid should succeed and not trigger error reporting
  *        This is a regression test to ensure valid path is not broken by the new
  *        hisysevent reporting code
  */
@@ -4864,7 +4868,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetUidGid_ValidParams_NoRegression_001, T
         APPSPAWN_CHECK(reqHandle != INVALID_REQ_HANDLE, break, "Failed to create msg");
         property = g_testHelper.GetAppProperty(clientHandle, reqHandle);
         APPSPAWN_CHECK_ONLY_EXPER(property != nullptr, break);
-        ret = SetUidGid(mgr, property);
+        ret = SetAppUidGid(mgr, property);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -4891,7 +4895,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_AppSpawnProcessMsg_ForkFail_001, TestSize
 }
 
 /**
- * @brief SetUidGid with the minimum valid uid (MIN_VALID_APP_UID=10000)
+ * @brief SetAppUidGid with the minimum valid uid (MIN_VALID_APP_UID=10000)
  *        Branch: uid == MIN_VALID_APP_UID passes the merged uid/gid/gidCount check
  */
 HWTEST_F(AppSpawnCommonTest, App_Spawn_SetUidGid_UidMinBoundary_001, TestSize.Level0)
@@ -4910,13 +4914,14 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetUidGid_UidMinBoundary_001, TestSize.Le
         APPSPAWN_CHECK(reqHandle != INVALID_REQ_HANDLE, break, "Failed to create msg");
         AppDacInfo dacInfo = {};
         dacInfo.uid = 10000;  // MIN_VALID_APP_UID, lower boundary
+        dacInfo.appUid = 10000;  // MIN_VALID_APP_UID, lower boundary
         dacInfo.gid = g_testHelper.GetTestGid();
         dacInfo.gidCount = 0;
         ret = AppSpawnReqMsgSetAppDacInfo(reqHandle, &dacInfo);
         APPSPAWN_CHECK(ret == 0, break, "Failed to set dac info");
         property = g_testHelper.GetAppProperty(clientHandle, reqHandle);
         APPSPAWN_CHECK_ONLY_EXPER(property != nullptr, break);
-        ret = SetUidGid(mgr, property);
+        ret = SetAppUidGid(mgr, property);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -4925,7 +4930,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetUidGid_UidMinBoundary_001, TestSize.Le
 }
 
 /**
- * @brief SetUidGid with the maximum valid gidCount (APP_MAX_GIDS)
+ * @brief SetAppUidGid with the maximum valid gidCount (APP_MAX_GIDS)
  *        Branch: gidCount == APP_MAX_GIDS passes the merged uid/gid/gidCount check
  */
 HWTEST_F(AppSpawnCommonTest, App_Spawn_SetUidGid_GidCountMaxBoundary_001, TestSize.Level0)
@@ -4944,13 +4949,14 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetUidGid_GidCountMaxBoundary_001, TestSi
         APPSPAWN_CHECK(reqHandle != INVALID_REQ_HANDLE, break, "Failed to create msg");
         AppDacInfo dacInfo = {};
         dacInfo.uid = 20010029;  // 20010029 test uid
+        dacInfo.appUid = 20010029;  // 20010029 test appUid
         dacInfo.gid = 20010029;  // 20010029 test gid
         dacInfo.gidCount = APP_MAX_GIDS;  // upper boundary
         ret = AppSpawnReqMsgSetAppDacInfo(reqHandle, &dacInfo);
         APPSPAWN_CHECK(ret == 0, break, "Failed to set dac info");
         property = g_testHelper.GetAppProperty(clientHandle, reqHandle);
         APPSPAWN_CHECK_ONLY_EXPER(property != nullptr, break);
-        ret = SetUidGid(mgr, property);
+        ret = SetAppUidGid(mgr, property);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -4959,7 +4965,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetUidGid_GidCountMaxBoundary_001, TestSi
 }
 
 /**
- * @brief SetUidGid with MSG_EXT_NAME_USERID ext info covers the userId branch
+ * @brief SetAppUidGid with MSG_EXT_NAME_USERID ext info covers the userId branch
  *        Branch: GetAppSpawnMsgExtInfo(MSG_EXT_NAME_USERID) != NULL -> SetUserId
  */
 HWTEST_F(AppSpawnCommonTest, App_Spawn_SetUidGid_WithUserId_001, TestSize.Level0)
@@ -4980,7 +4986,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetUidGid_WithUserId_001, TestSize.Level0
         APPSPAWN_CHECK(ret == 0, break, "Failed to add userid ext info");
         property = g_testHelper.GetAppProperty(clientHandle, reqHandle);
         APPSPAWN_CHECK_ONLY_EXPER(property != nullptr, break);
-        ret = SetUidGid(mgr, property);
+        ret = SetAppUidGid(mgr, property);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -4989,7 +4995,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetUidGid_WithUserId_001, TestSize.Level0
 }
 
 /**
- * @brief SetUidGid with uid below MIN_VALID_APP_UID should fail the merged
+ * @brief SetAppUidGid with uid below MIN_VALID_APP_UID should fail the merged
  *        parameter check (DFX report branch for invalid spawn parameters)
  *        Branch: dacInfo->uid < MIN_VALID_APP_UID -> APPSPAWN_MSG_INVALID
  */
@@ -5009,13 +5015,14 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetUidGid_UidBelowMin_001, TestSize.Level
         APPSPAWN_CHECK(reqHandle != INVALID_REQ_HANDLE, break, "Failed to create msg");
         AppDacInfo dacInfo = {};
         dacInfo.uid = 9999;  // below MIN_VALID_APP_UID (10000)
+        dacInfo.appUid = 20010029;  // valid appUid isolates the invalid process uid
         dacInfo.gid = g_testHelper.GetTestGid();
         dacInfo.gidCount = 0;
         ret = AppSpawnReqMsgSetAppDacInfo(reqHandle, &dacInfo);
         APPSPAWN_CHECK(ret == 0, break, "Failed to set dac info");
         property = g_testHelper.GetAppProperty(clientHandle, reqHandle);
         APPSPAWN_CHECK_ONLY_EXPER(property != nullptr, break);
-        ret = SetUidGid(mgr, property);
+        ret = SetAppUidGid(mgr, property);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -5024,7 +5031,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetUidGid_UidBelowMin_001, TestSize.Level
 }
 
 /**
- * @brief SetUidGid with gid below MIN_VALID_APP_GID should fail the merged
+ * @brief SetAppUidGid with gid below MIN_VALID_APP_GID should fail the merged
  *        parameter check
  *        Branch: dacInfo->gid < MIN_VALID_APP_GID -> APPSPAWN_MSG_INVALID
  */
@@ -5044,13 +5051,14 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetUidGid_GidBelowMin_001, TestSize.Level
         APPSPAWN_CHECK(reqHandle != INVALID_REQ_HANDLE, break, "Failed to create msg");
         AppDacInfo dacInfo = {};
         dacInfo.uid = 20010029;  // valid uid
+        dacInfo.appUid = 20010029;  // valid appUid so the gid branch is reached
         dacInfo.gid = 9999;  // below MIN_VALID_APP_GID (10000)
         dacInfo.gidCount = 0;
         ret = AppSpawnReqMsgSetAppDacInfo(reqHandle, &dacInfo);
         APPSPAWN_CHECK(ret == 0, break, "Failed to set dac info");
         property = g_testHelper.GetAppProperty(clientHandle, reqHandle);
         APPSPAWN_CHECK_ONLY_EXPER(property != nullptr, break);
-        ret = SetUidGid(mgr, property);
+        ret = SetAppUidGid(mgr, property);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -5059,7 +5067,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetUidGid_GidBelowMin_001, TestSize.Level
 }
 
 /**
- * @brief SetUidGid with gidCount exceeding APP_MAX_GIDS should fail the merged
+ * @brief SetAppUidGid with gidCount exceeding APP_MAX_GIDS should fail the merged
  *        parameter check
  *        Branch: dacInfo->gidCount > APP_MAX_GIDS -> APPSPAWN_MSG_INVALID
  */
@@ -5079,13 +5087,14 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetUidGid_GidCountOverMax_001, TestSize.L
         APPSPAWN_CHECK(reqHandle != INVALID_REQ_HANDLE, break, "Failed to create msg");
         AppDacInfo dacInfo = {};
         dacInfo.uid = 20010029;  // valid uid
+        dacInfo.appUid = 20010029;  // valid appUid so the gidCount branch is reached
         dacInfo.gid = 20010029;  // valid gid
         dacInfo.gidCount = APP_MAX_GIDS + 1;  // exceeds APP_MAX_GIDS (64)
         ret = AppSpawnReqMsgSetAppDacInfo(reqHandle, &dacInfo);
         APPSPAWN_CHECK(ret == 0, break, "Failed to set dac info");
         property = g_testHelper.GetAppProperty(clientHandle, reqHandle);
         APPSPAWN_CHECK_ONLY_EXPER(property != nullptr, break);
-        ret = SetUidGid(mgr, property);
+        ret = SetAppUidGid(mgr, property);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
@@ -5094,7 +5103,7 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetUidGid_GidCountOverMax_001, TestSize.L
 }
 
 /**
- * @brief SetUidGid with uid at UINT32_MAX should fail the merged parameter
+ * @brief SetAppUidGid with uid at UINT32_MAX should fail the merged parameter
  *        check (uid must be strictly less than UINT32_MAX)
  *        Branch: dacInfo->uid == UINT32_MAX -> APPSPAWN_MSG_INVALID
  */
@@ -5114,13 +5123,14 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_SetUidGid_UidMaxInvalid_001, TestSize.Lev
         APPSPAWN_CHECK(reqHandle != INVALID_REQ_HANDLE, break, "Failed to create msg");
         AppDacInfo dacInfo = {};
         dacInfo.uid = UINT32_MAX;  // uid must be < UINT32_MAX
+        dacInfo.appUid = g_testHelper.GetTestUid();  // valid appUid isolates the invalid process uid
         dacInfo.gid = 20010029;  // valid gid
         dacInfo.gidCount = 0;
         ret = AppSpawnReqMsgSetAppDacInfo(reqHandle, &dacInfo);
         APPSPAWN_CHECK(ret == 0, break, "Failed to set dac info");
         property = g_testHelper.GetAppProperty(clientHandle, reqHandle);
         APPSPAWN_CHECK_ONLY_EXPER(property != nullptr, break);
-        ret = SetUidGid(mgr, property);
+        ret = SetAppUidGid(mgr, property);
     } while (0);
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);

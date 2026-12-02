@@ -1,6 +1,7 @@
 [
     { "name": "AddServerStageHook" },
     { "name": "AddProcessMgrHook" },
+    { "name": "ProcessMgrHookExecute" },
     { "name": "AddAppSpawnHook" },
     { "name": "AppSpawnHookExecute" },
     { "name": "AppSpawnEnvClear" },
@@ -11,10 +12,17 @@
     { "name": "SetAppSpawnMsgFlag" },
     { "name": "RegChildLooper" },
     { "name": "MakeDirRec" },
-    { "name": "AddVariableReplaceHandler" },
     { "name": "GetSpawnedProcess" },
     { "name": "DumpAppSpawnMsg" },
     { "name": "AppSpawnDump" },
-    { "name": "RegisterExpandSandboxCfgHandler"},
-    { "name": "GetAppSpawnMgr" }
+    { "name": "GetAppSpawnMgr" },
+    { "name": "ResolvePolicy" },
+    { "name": "GetSubspawnStartInfo" },
+    { "name": "SubspawnSetStartResult" },
+    { "name": "ReapSubspawnProcess" },
+    { "name": "CheckAppSpawnMsg" },
+    { "name": "AddSpawnedProcess" },
+    { "name": "GetAppSpawnMsgFromBuffer" },
+    { "name": "DecodeAppSpawnMsg" },
+    { "name": "DeleteAppSpawnMsg" }
 ]

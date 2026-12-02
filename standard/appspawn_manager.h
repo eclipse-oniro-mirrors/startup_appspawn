@@ -81,6 +81,13 @@ typedef struct {
     char *coldRunPath;
 } AppSpawnForkCtx;
 
+enum {
+    SUBSPAWN_MEM_FD_INDEX = 0,
+    SUBSPAWN_PIPE_FD_INDEX,
+    SUBSPAWN_LISTEN_FD_INDEX,
+    SUBSPAWN_FD_COUNT
+};
+
 typedef struct TagAppSpawningCtx {
     AppSpawnClient client;
     struct ListNode node;
@@ -91,10 +98,11 @@ typedef struct TagAppSpawningCtx {
     int state;
     struct timespec spawnStart;
     bool allowDumpable;
+    int subspawnFds[SUBSPAWN_FD_COUNT];  // CREATE keeps message, ready and listen descriptors across exec.
     uint64_t checkPointId;        // Image process index ID
     uint8_t spmRefAdded;          // Bitmap: which SPM refcounts have been incremented
                                   //   bit0 (0x01): tokenid refcount
-                                  //   bit1 (0x02): uid refcount
+                                  //   bit1 (0x02): appUid refcount
     bool lockBundleRefAdded;  // Flag: whether AddLockBundleRef has been called for _preunlock directory
     char *lockPath;           // Sandbox root path for _preunlock directory (set by MountDirToShared)
 } AppSpawningCtx;
@@ -110,6 +118,7 @@ typedef struct {
 typedef struct TagAppSpawnedProcess {
     struct ListNode node;
     uid_t uid;
+    uid_t appUid;
     pid_t pid;
     uint32_t max;
     int exitStatus;
@@ -119,14 +128,16 @@ typedef struct TagAppSpawnedProcess {
     AppSpawnMsgNode *message;
 #endif
     bool isDebuggable;
+    bool isSubspawn;  // Per-app server cgroup lifecycle belongs to appspawn.
     uint32_t appIndex;
     bool lockBundleRefAdded;  // Flag: whether AddLockBundleRef has been called for _preunlock directory
     char *lockPath;  // Sandbox root path for _preunlock directory management
     uint64_t tokenid;  // Token ID from message (for SPM refcount management)
     uint8_t spmRefAdded;  // Bitmap: which SPM refcounts have been incremented
                           //   bit0 (0x01): tokenid refcount
-                          //   bit1 (0x02): uid refcount
+                          //   bit1 (0x02): appUid refcount
     AppSpawnKillReason killReason;  // Kill reason for process exit reporting
+    bool isDaemonBin;     // 报文标记 APP_FLAGS_DAEMON_BIN 的解析结果：bin（daemon）类型孵化
     char name[0];
 } AppSpawnedProcess;
 
@@ -134,7 +145,8 @@ typedef struct TagAppSpawnedProcess {
  * @brief appspawn receives the request for starting an application from the client,
  *        and saves the image process information
  * @param node Linked list head node
- * @param uid User ID of the application process
+ * @param uid Reserved process UID. Left at zero in checkpoint records.
+ * @param appUid Application identity saved from DAC information
  * @param exitStatus Image process exit status
  * @param appIndex AppIndex information of the application
  * @param checkPointId Check point id of the application image process
@@ -143,6 +155,7 @@ typedef struct TagAppSpawnedProcess {
 typedef struct TagAppSpawnedCheckPointProcesses {
     struct ListNode node;
     uid_t uid;
+    uid_t appUid;
     int exitStatus;
     uint32_t appIndex;
     uint64_t checkPointId;
@@ -178,6 +191,7 @@ typedef struct TagAppSpawnMgr {
     TaskHandle server;
     SignalHandle sigHandler;
     struct ListNode appQueue;           // save spawned app pid and name
+    struct ListNode subspawnQueue;      // save ready subspawn instances
     struct ListNode diedQueue;          // save died app pid and name
     struct ListNode appSpawnQueue;      // save spawning app pid and name
     struct ListNode extData;
@@ -206,6 +220,9 @@ typedef void (*AppTraversal)(const AppSpawnMgr *mgr, AppSpawnedProcess *appInfo,
 void TraversalSpawnedProcess(AppTraversal traversal, void *data);
 AppSpawnedProcess *AddSpawnedProcess(pid_t pid, const char *processName, uint32_t appIndex,
     bool isDebuggable, uint64_t tokenid);
+AppSpawnedProcess *AddSubspawnProcess(pid_t pid, const char *processName, uint32_t appIndex,
+    bool isDebuggable, uint64_t tokenid);
+AppSpawnedProcess *GetSubspawnProcess(pid_t pid);
 AppSpawnedProcess *GetSpawnedProcess(pid_t pid);
 AppSpawnedProcess *GetSpawnedProcessByName(const char *name);
 void TerminateSpawnedProcess(AppSpawnedProcess *node);
@@ -277,6 +294,11 @@ APPSPAWN_INLINE int IsNativeSpawnMode(const AppSpawnMgr *content)
         (content->content.mode == MODE_FOR_NATIVE_SPAWN || content->content.mode == MODE_FOR_NATIVE_COLD_RUN);
 }
 
+APPSPAWN_INLINE int IsSubSpawnMode(const AppSpawnMgr *content)
+{
+    return (content != NULL) && (content->content.mode == MODE_FOR_SUB_SPAWN);
+}
+
 APPSPAWN_INLINE int IsHybridSpawnMode(const AppSpawnMgr *content)
 {
     return (content != NULL) &&
@@ -307,6 +329,13 @@ APPSPAWN_INLINE int GetAppSpawnMsgType(const AppSpawningCtx *appProperty)
 {
     return (appProperty != NULL && appProperty->message != NULL) ?
         appProperty->message->msgHeader.msgType : MAX_TYPE_INVALID;
+}
+
+APPSPAWN_INLINE bool IsSubspawnInstanceCreate(const AppSpawnMgr *content, const AppSpawningCtx *property)
+{
+    // CREATE runs in appspawn, including the forked child until exec starts subspawn.
+    return content != NULL && content->content.mode == MODE_FOR_APP_SPAWN &&
+        GetAppSpawnMsgType(property) == MSG_SUBSPAWN_CREATE;
 }
 
 APPSPAWN_INLINE const char *GetProcessName(const AppSpawningCtx *property)
@@ -351,6 +380,26 @@ APPSPAWN_INLINE int CheckAppMsgFlagsSet(const AppSpawningCtx *property, uint32_t
     return CheckAppSpawnMsgFlag(property->message, TLV_MSG_FLAGS, index);
 }
 
+APPSPAWN_INLINE bool IsDaemonBinMsg(const AppSpawnMsgNode *message)
+{
+    APPSPAWN_CHECK(message != NULL, return false, "Invalid message for daemon bin check");
+    bool isServicesBin = (message->msgHeader.msgType == MSG_SPAWN_SERVICE_BIN);
+    bool hasDaemonFlag = (CheckAppSpawnMsgFlag(message, TLV_MSG_FLAGS, APP_FLAGS_DAEMON_BIN) != 0);
+    if (isServicesBin && !hasDaemonFlag) {
+        APPSPAWN_LOGE("daemon bin request missing flag %{public}s for %{public}s",
+            "APP_FLAGS_DAEMON_BIN", message->msgHeader.processName);
+    }
+    return isServicesBin && hasDaemonFlag;
+}
+
+APPSPAWN_INLINE bool IsDaemonBinProperty(const AppSpawningCtx *property)
+{
+    APPSPAWN_CHECK(property != NULL && property->message != NULL,
+        return false, "Invalid property for daemon bin check");
+    APPSPAWN_CHECK(IsNoShareFsEnable(), return false, "Current platform not support daemon");
+    return IsDaemonBinMsg(property->message);
+}
+
 APPSPAWN_INLINE int CheckAppPermissionFlagSet(const AppSpawningCtx *property, uint32_t index)
 {
     APPSPAWN_CHECK(property != NULL && property->message != NULL,
@@ -369,6 +418,21 @@ APPSPAWN_INLINE int IsIsolatedNativeSpawnMode(const AppSpawnMgr *content, const 
 {
     return (content != NULL) && (content->content.mode == MODE_FOR_NATIVE_SPAWN) &&
         CheckAppMsgFlagsSet(property, APP_FLAGS_ISOLATED_SANDBOX_TYPE);
+}
+
+APPSPAWN_INLINE int IsIsolatedSubSpawnMode(const AppSpawnMgr *content, const AppSpawningCtx *property)
+{
+    return (content != NULL) && (content->content.mode == MODE_FOR_SUB_SPAWN) &&
+        CheckAppMsgFlagsSet(property, APP_FLAGS_ISOLATED_SANDBOX_TYPE);
+}
+/* PC custom sandbox app: PC(nosharefs) && (isShareUid || CUSTOM_SANDBOX).
+ * Inline here because callers live in different DSOs (see versionscript).
+ */
+APPSPAWN_INLINE bool IsShareUidApp(const AppSpawningCtx *property)
+{
+    return IsNoShareFsEnable() &&
+        (CheckAppMsgFlagsSet(property, APP_FLAGS_CUSTOM_SANDBOX) ||
+         CheckAppMsgFlagsSet(property, APP_FLAGS_SHAREUID_ENABLED));
 }
 
 #ifdef __cplusplus

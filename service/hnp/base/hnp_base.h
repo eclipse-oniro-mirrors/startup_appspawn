@@ -119,6 +119,10 @@ typedef struct HnpFiles {
     uint32_t len;
 } HnpFiles;
 
+/* 应用权限位图(opcode)上限: 2048bit = 64个uint32_t word(argv透传时每word
+ * 编码为8个hex字符, 见hnp_api.h中HNP_PERMISSION_BITMAP_WORD_NUM) */
+#define HNP_PERMISSION_BITMAP_WORD_NUM (64)
+
 /* hnp package文件信息
  * @attention:版本控制逻辑如下
  * 核心约束：每个公有hnp名称仅属于一个HAP（由CanRecovery强制限制，
@@ -370,8 +374,23 @@ int HnpPathFileCount(const char *path);
 char *HnpCurrentVersionGet(const char *name, int uid);
 
 int DoRebuildHnpInfoCfg(int uid);
-typedef int32_t (*ProcessHnpInstall)(BssString bundleName, BssString appIdentifier, int32_t userId,
-    int32_t sessionId, HnpFiles hnpFiles);
+/* bss安装接口(ProcessHnpInstall)参数结构体: 透传应用权限位图(opcode)。
+ * permissionBitmap为定长uint32_t word数组(HNP_PERMISSION_BITMAP_WORD_NUM个, 上限2048bit),
+ * word[i]承载全局bit[i*32, i*32+32), 字内bit j对应全局bit i*32+j;
+ * 全零表示未携带(零值语义, 无需指针/长度字段);
+ * bit编号到权限的映射由BMS与bss团队约定。
+ * 注意: 新增字段必须置于结构体末尾追加, 已有字段顺序/类型不可变更(跨so ABI)。 */
+typedef struct BssInstallInfo {
+    BssString bundleName;                      // hap包名
+    BssString appIdentifier;                   // 应用标识
+    int32_t userId;                            // 用户id
+    int32_t sessionId;                         // 安装会话id
+    HnpFiles hnpFiles;                         // 待安装hnp文件集
+    /* 以下为后追加的扩展字段 */
+    uint32_t permissionBitmap[HNP_PERMISSION_BITMAP_WORD_NUM]; // 应用权限位图(opcode), 全零表示未携带
+} BssInstallInfo;
+
+typedef int32_t (*ProcessHnpInstall)(const BssInstallInfo *installInfo);
 
 typedef int32_t (*ProcessHnpUninstall)(BssString bundleName, int32_t userId);
 

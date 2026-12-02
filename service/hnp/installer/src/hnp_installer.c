@@ -36,6 +36,9 @@
 #define BIN_SEC_PATH "/system/lib/libsps_binary_security_sdk.z.so"
 #endif
 #define HNP_BASE_DEC (10)
+#define HNP_BASE_HEX (16)
+// 权限位图(opcode)argv透传编码: 每个uint32_t word为8个hex字符
+#define HNP_INSTALLER_HEX_WORD_LEN (8)
 #define HNP_BASE_UID (100)
 #ifdef __cplusplus
 extern "C" {
@@ -72,6 +75,35 @@ static int HnpInstallerSessionIdGet(const char *sessionIdIn, int32_t *sessionIdO
         return HNP_ERRNO_PARAM_INVALID, "invalid sessionId");
 
     *sessionIdOut = temp;
+    return 0;
+}
+
+/* 解析安装命令的权限位图(opcode)参数: hex字符串(每word 8字符, 最长512字符)转为uint32_t数组 */
+static int HnpInstallerPermissionBitmapGet(const char *bitmapIn, HapInstallInfo *installInfo)
+{
+    HNP_ERROR_CHECK(bitmapIn != NULL && installInfo != NULL, return HNP_ERRNO_PARAM_INVALID, "invalid param");
+
+    size_t bitmapLen = strlen(bitmapIn);
+    HNP_ERROR_CHECK(bitmapLen > 0 && bitmapLen <= (HNP_PERMISSION_BITMAP_WORD_NUM * HNP_INSTALLER_HEX_WORD_LEN) &&
+        (bitmapLen % HNP_INSTALLER_HEX_WORD_LEN) == 0, return HNP_ERRNO_INSTALLER_ARGV_PERMISSION_BITMAP_INVALID,
+        "permission bitmap len[%{public}zu] invalid", bitmapLen);
+
+    for (size_t i = 0; i < bitmapLen; i++) {
+        HNP_ERROR_CHECK(isxdigit((unsigned char)bitmapIn[i]),
+            return HNP_ERRNO_INSTALLER_ARGV_PERMISSION_BITMAP_INVALID,
+            "permission bitmap char[%{public}zu] invalid", i);
+    }
+
+    for (size_t i = 0; i < bitmapLen / HNP_INSTALLER_HEX_WORD_LEN; i++) {
+        char word[HNP_INSTALLER_HEX_WORD_LEN + 1] = {0};
+        for (size_t j = 0; j < HNP_INSTALLER_HEX_WORD_LEN; j++) {
+            word[j] = bitmapIn[i * HNP_INSTALLER_HEX_WORD_LEN + j];
+        }
+        // 每word恰为8个hex字符(最大0xffffffff), strtoul结果无损装入uint32_t
+        installInfo->permissionBitmap[i] = (uint32_t)strtoul(word, NULL, HNP_BASE_HEX);
+    }
+    installInfo->permissionBitmapLen = bitmapLen / HNP_INSTALLER_HEX_WORD_LEN;
+    HNP_LOGI("permission bitmap get, len[%{public}u]", installInfo->permissionBitmapLen);
     return 0;
 }
 
@@ -502,7 +534,8 @@ static int HnpInstallForceCheck(HnpCfgInfo *hnpCfgInfo, HnpInstallInfo *hnpInfo)
             return HNP_ERRNO_INSTALLER_PATH_IS_EXIST;
         }
         if (hnpInfo->isPublic == false) {
-            if (HnpDeleteFolder(hnpInfo->hnpSoftwarePath) != 0) {
+            ret = HnpDeleteFolder(hnpInfo->hnpSoftwarePath);
+            if (ret != 0) {
                 return ret;
             }
         }
@@ -917,7 +950,8 @@ APPSPAWN_STATIC void HapInstallInfoDestory(HapInstallInfo **installInfo)
 
 #ifdef CODE_SIGNATURE_ENABLE
 __attribute__((no_sanitize("cfi")))
-APPSPAWN_STATIC int BssInstall(HnpSignMapInfo *hnpSignMapInfos, int count, HapInstallInfo *installInfo, int execFilesCount)
+APPSPAWN_STATIC int BssInstall(HnpSignMapInfo *hnpSignMapInfos, int count,
+    HapInstallInfo *installInfo, int execFilesCount)
 {
     HNP_INFO_CHECK(access(BIN_SEC_PATH, F_OK) == 0, return 0,
         "bin file not exist ignore install bss %{public}d", errno);
@@ -950,20 +984,16 @@ APPSPAWN_STATIC int BssInstall(HnpSignMapInfo *hnpSignMapInfos, int count, HapIn
             currentHnpIndex++;
         }
         HNP_ONLY_EXPER(ret != 0, break);
-        HnpFiles files = {
-            .files = hnpFiles,
-            .len = execFilesCount
-        };
-        BssString bundleName = {
-            .str = installInfo->hapPackageName,
-            .len= strlen(installInfo->hapPackageName)
-        };
-        BssString appIdentifier = {
-            .str = installInfo->appIdentifier,
-            .len= strlen(installInfo->appIdentifier)
-        };
-        //调用bss接口
-        ret = bssInstall(bundleName, appIdentifier, installInfo->uid, installInfo->sessionId, files);
+        HnpFiles files = {.files = hnpFiles, .len = execFilesCount};
+        BssString bundleName = {.str = installInfo->hapPackageName, .len = strlen(installInfo->hapPackageName)};
+        BssString appIdentifier = {.str = installInfo->appIdentifier, .len = strlen(installInfo->appIdentifier)};
+        BssInstallInfo bssInfo = {.bundleName = bundleName, .appIdentifier = appIdentifier,
+            .userId = installInfo->uid, .sessionId = installInfo->sessionId, .hnpFiles = files};
+        HNP_ONLY_EXPER(installInfo->permissionBitmapLen > 0,
+            ret = memcpy_s(bssInfo.permissionBitmap, sizeof(bssInfo.permissionBitmap),
+                installInfo->permissionBitmap, installInfo->permissionBitmapLen * sizeof(uint32_t)));
+        HNP_ERROR_CHECK(ret == 0, break, "copy permission bitmap failed, ret %{public}d", ret);
+        ret = bssInstall(&bssInfo);
         HNP_LOGI("bss intall finish %{public}d", ret);
     } while (0);
     dlclose(handle);
@@ -1075,9 +1105,8 @@ static int ParseInstallArgs(int argc, char *argv[], HapInstallInfo *installInfo)
 {
     int ret;
     int ch;
-
     optind = 1; // 从头开始遍历参数
-    while ((ch = getopt_long(argc, argv, "hu:p:i:s:a:S:I:x:fd", NULL, NULL)) != -1) {
+    while ((ch = getopt_long(argc, argv, "hu:p:i:s:a:S:I:x:o:fd", NULL, NULL)) != -1) {
         switch (ch) {
             case 'h' :
                 return HNP_ERRNO_OPERATOR_ARGV_MISS;
@@ -1114,11 +1143,14 @@ static int ParseInstallArgs(int argc, char *argv[], HapInstallInfo *installInfo)
                 ret = HnpInstallerSessionIdGet(optarg, &installInfo->sessionId);
                 HNP_ERROR_CHECK(ret == 0, return ret, "hnp install argv sessionId[%{public}s] invalid", optarg);
                 break;
+            case 'o': // 应用权限位图(opcode), hex字符串(每word 8字符)
+                ret = HnpInstallerPermissionBitmapGet(optarg, installInfo);
+                HNP_ERROR_CHECK(ret == 0, return ret, "hnp install argv permission bitmap invalid");
+                break;
             default:
                 break;
         }
     }
-
     return HnpInstallerArgsCheck(installInfo);
 }
 

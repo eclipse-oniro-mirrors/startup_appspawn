@@ -30,11 +30,14 @@ constexpr int32_t FILE_ACCESS_COMMON_DIR_STATUS = 0;
 constexpr int32_t FILE_CROSS_APP_STATUS = 1;
 constexpr static mode_t FILE_MODE = 0711;
 constexpr static mode_t DIR_MODE = 0711;
+constexpr mode_t WEAK_SANDBOX_DIR_MODE = 0755;
 constexpr static mode_t BASIC_MOUNT_FLAGS = MS_REC | MS_BIND;
 constexpr int32_t MAX_MOUNT_TIME = 5000;  // 5000us
 constexpr int32_t LOCK_STATUS_SIZE = 16;
 constexpr mode_t ALL_FILE_MODE_BITS = 07777;
-constexpr mode_t IPC_GROUP_SRC_PATH_MODE = 01771;
+// S_IRWXU | S_IRWXG | S_ISGID: setgid ensures files created in the group dir inherit groupGid,
+// consistent with bundlemanager DATA_GROUP_DIR_MODE for data-group dirs
+constexpr mode_t IPC_GROUP_SRC_PATH_MODE = S_IRWXU | S_IRWXG | S_ISGID;
 constexpr int32_t MAX_MOUNT_INVALID_COUNT = 8;
 constexpr int32_t MIN_PARAM_SRC_PATH_LEN = 2;
 constexpr uint32_t CLONE_APP_INDEX_THRESHOLD = 10000;

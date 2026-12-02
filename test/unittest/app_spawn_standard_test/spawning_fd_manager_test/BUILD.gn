@@ -127,6 +127,7 @@ if (!defined(ohos_lite)) {
       "${appspawn_path}/standard/appspawn_kickdog.c",
       "${appspawn_path}/standard/appspawn_msgmgr.c",
       "${appspawn_path}/standard/appspawn_service.c",
+      "${appspawn_path}/standard/subspawn_manager.c",
       "${appspawn_path}/util/src/appspawn_utils.c",
       "${appspawn_path}/util/src/appspawndf_utils.cpp",
     ]
@@ -141,16 +142,19 @@ if (!defined(ohos_lite)) {
     # modules sources
     sources += [
       "${appspawn_path}/modules/ace_adapter/ace_adapter.cpp",
+      "${appspawn_path}/modules/ace_adapter/appspawn_servicebin_adapter.cpp",
       "${appspawn_path}/modules/ace_adapter/command_lexer.cpp",
       "${appspawn_path}/modules/common/appspawn_adapter.cpp",
       "${appspawn_path}/modules/common/appspawn_begetctl.c",
       "${appspawn_path}/modules/common/appspawn_cgroup.c",
       "${appspawn_path}/modules/common/appspawn_common.c",
+      "${appspawn_path}/modules/common/spawn_primitives.c",
       "${appspawn_path}/modules/common/appspawn_dfx_dump.cpp",
       "${appspawn_path}/modules/common/appspawn_namespace.c",
       "${appspawn_path}/modules/common/appspawn_silk.c",
       "${appspawn_path}/modules/nweb_adapter/nwebspawn_adapter.cpp",
     ]
+    sources += [ "${appspawn_path}/standard/spawn_policy.c" ]
     sources += appspawn_sandbox_src
 
     # stub
@@ -284,6 +288,7 @@ if (!defined(ohos_lite)) {
       "${appspawn_path}/standard/appspawn_kickdog.c",
       "${appspawn_path}/standard/appspawn_msgmgr.c",
       "${appspawn_path}/standard/appspawn_service.c",
+      "${appspawn_path}/standard/subspawn_manager.c",
       "${appspawn_path}/util/src/appspawn_utils.c",
       "${appspawn_path}/util/src/appspawndf_utils.cpp",
     ]
@@ -298,16 +303,19 @@ if (!defined(ohos_lite)) {
     # modules sources
     sources += [
       "${appspawn_path}/modules/ace_adapter/ace_adapter.cpp",
+      "${appspawn_path}/modules/ace_adapter/appspawn_servicebin_adapter.cpp",
       "${appspawn_path}/modules/ace_adapter/command_lexer.cpp",
       "${appspawn_path}/modules/common/appspawn_adapter.cpp",
       "${appspawn_path}/modules/common/appspawn_begetctl.c",
       "${appspawn_path}/modules/common/appspawn_cgroup.c",
       "${appspawn_path}/modules/common/appspawn_common.c",
+      "${appspawn_path}/modules/common/spawn_primitives.c",
       "${appspawn_path}/modules/common/appspawn_dfx_dump.cpp",
       "${appspawn_path}/modules/common/appspawn_namespace.c",
       "${appspawn_path}/modules/common/appspawn_silk.c",
       "${appspawn_path}/modules/nweb_adapter/nwebspawn_adapter.cpp",
     ]
+    sources += [ "${appspawn_path}/standard/spawn_policy.c" ]
     sources += appspawn_sandbox_src
 
     # stub

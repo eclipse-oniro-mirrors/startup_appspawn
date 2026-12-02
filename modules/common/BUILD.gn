@@ -32,6 +32,7 @@ ohos_shared_library("appspawn_common") {
     "appspawn_adapter.cpp",
     "appspawn_cgroup.c",
     "appspawn_common.c",
+    "spawn_primitives.c",
     "appspawn_namespace.c",
     "appspawn_silk.c",
     "appspawn_kill_reason.c",
@@ -70,6 +71,10 @@ ohos_shared_library("appspawn_common") {
     "netmanager_base:netsys_client",
   ]
 
+  if (appspawn_enable_spm) {
+    defines += [ "APPSPAWN_ENABLE_SPM" ]
+  }
+
   if (appspawn_hitrace_option == true) {
     defines += [ "APPSPAWN_HITRACE_OPTION" ]
     external_deps += [ "hitrace:libhitrace_option" ]
@@ -80,6 +85,7 @@ ohos_shared_library("appspawn_common") {
     external_deps += [
       "selinux:libselinux",
       "selinux_adapter:libhap_restorecon",
+      "selinux_adapter:librestorecon",
     ]
   }
   if (build_seccomp) {

@@ -63,7 +63,7 @@ int AppspawnDevicedebugDeal(const char *op, int pid, cJSON *args);
 int ProcessAppSpawnDeviceDebugMsg(AppSpawnMsgNode *message);
 int AppSpawnReqMsgFdGet(AppSpawnConnection *connection, AppSpawnMsgNode *message, const char *fdName, int *fd);
 void ProcessObserveProcessSignalMsg(AppSpawnConnection *connection, AppSpawnMsgNode *message);
-int SendUnlockMsgToPrefork(AppSpawnContent *content, int uid);
+int SendUnlockMsgToPrefork(AppSpawnContent *content, int userId);
 int SendPipeMsgToChild(AppSpawnMgr *mgr, pid_t childPid, AppSpawnPipeMsg *pipeMsg);
 void CleanupPreforkChild(AppSpawnMgr *mgr, pid_t childPid);
 int TransferPreforkFdToForkCtx(AppSpawnMgr *mgr, pid_t childPid, AppSpawningCtx *property);
@@ -1339,10 +1339,11 @@ HWTEST_F(AppSpawnAppMgrTest, App_Spawn_GetSpawnNameByRunMode_001, TestSize.Level
         APPSPAWN_SERVER_NAME, NWEBSPAWN_SERVER_NAME,       // MODE_FOR_APP_COLD_RUN, MODE_FOR_NWEB_COLD_RUN
         NATIVESPAWN_SERVER_NAME, NATIVESPAWN_SERVER_NAME,  // MODE_FOR_NATIVE_SPAWN, MODE_FOR_NATIVE_COLD_RUN
         CJAPPSPAWN_SERVER_NAME, CJAPPSPAWN_SERVER_NAME,    // MODE_FOR_CJAPP_SPAWN, MODE_FOR_CJAPP_COLD_RUN
-        HYBRIDSPAWN_SERVER_NAME, HYBRIDSPAWN_SERVER_NAME   // MODE_FOR_HYBRID_SPAWN, MODE_FOR_HYBRID_COLD_RUN
+        HYBRIDSPAWN_SERVER_NAME, HYBRIDSPAWN_SERVER_NAME,  // MODE_FOR_HYBRID_SPAWN, MODE_FOR_HYBRID_COLD_RUN
+        "",                                             // MODE_FOR_SUB_SPAWN
     };
     for (int i = 0; i < modeCount; i++) {
-        EXPECT_EQ(0, strcmp(GetSpawnNameByRunMode(static_cast<RunMode>(i)), expectName[i]));
+        EXPECT_STREQ(expectName[i], GetSpawnNameByRunMode(static_cast<RunMode>(i)));
     }
     EXPECT_EQ(0, strcmp(GetSpawnNameByRunMode(MODE_INVALID), ""));
     EXPECT_EQ(0, strcmp(GetSpawnNameByRunMode(static_cast<RunMode>(-1)), ""));
@@ -1351,7 +1352,7 @@ HWTEST_F(AppSpawnAppMgrTest, App_Spawn_GetSpawnNameByRunMode_001, TestSize.Level
 
 /**
 * @brief WriteSignalInfoToFd with invalid args and normal json write
-* @note 预期结果：signalFd/pid/uid 非法时直接返回不写 fd；合法时向 signalFd 写入
+* @note 预期结果：signalFd/pid/appUid 非法时直接返回不写 fd；合法时向 signalFd 写入
 *                 包含 pid/uid/signal/bundleName 的 json 信息
 */
 HWTEST_F(AppSpawnAppMgrTest, App_Spawn_WriteSignalInfoToFd_001, TestSize.Level0)
@@ -1362,10 +1363,11 @@ HWTEST_F(AppSpawnAppMgrTest, App_Spawn_WriteSignalInfoToFd_001, TestSize.Level0)
     ASSERT_NE(nullptr, content);
 
     const size_t nameLen = 32;  // 32 test name len
-    AppSpawnedProcess *appInfo = (AppSpawnedProcess *)malloc(sizeof(AppSpawnedProcess) + nameLen);
+    AppSpawnedProcess *appInfo = (AppSpawnedProcess *)calloc(1, sizeof(AppSpawnedProcess) + nameLen);
     ASSERT_NE(nullptr, appInfo);
     appInfo->pid = 4242;     // 4242 test pid
-    appInfo->uid = 3000123;  // 3000123 test uid
+    appInfo->appUid = 3000123;  // 3000123 test appUid
+    appInfo->isDaemonBin = false;
     ASSERT_EQ(0, strcpy_s(appInfo->name, nameLen, "write.signal.app"));
 
     int pipefd[2] = {-1, -1};
@@ -1377,13 +1379,13 @@ HWTEST_F(AppSpawnAppMgrTest, App_Spawn_WriteSignalInfoToFd_001, TestSize.Level0)
     content->signalFd = pipefd[1];
     appInfo->pid = 0;
     WriteSignalInfoToFd(appInfo, content, 9);
-    //invalid uid, if wrongly written, json would contain "uid":0
+    //invalid appUid, if wrongly written, json would contain "uid":0
     appInfo->pid = 4242;
-    appInfo->uid = 0;
+    appInfo->appUid = 0;
     WriteSignalInfoToFd(appInfo, content, 9);
 
     //normal case, json info is written into signal fd
-    appInfo->uid = 3000123;
+    appInfo->appUid = 3000123;
     WriteSignalInfoToFd(appInfo, content, 9);
     char buffer[256] = {0};  // 256 max json len
     ssize_t readLen = read(pipefd[0], buffer, sizeof(buffer) - 1);
@@ -1703,6 +1705,185 @@ HWTEST_F(AppSpawnAppMgrTest, App_Spawn_DecodeAppSpawnMsg_002, TestSize.Level0)
     uint32_t reminder = 0;
     ret = GetAppSpawnMsgFromBuffer(buffer.data(), msgLen, &outMsg, &msgRecvLen, &reminder);
     EXPECT_EQ(0, ret);
+    EXPECT_NE(0, DecodeAppSpawnMsg(outMsg));
+    DeleteAppSpawnMsg(&outMsg);
+    DeleteAppSpawnMgr(mgr);
+}
+
+static AddTlvFunction MakeBadHeaderTlv(uint16_t type, uint16_t len)
+{
+    return [type, len](uint8_t *buf, uint32_t bufLen, uint32_t &realLen, uint32_t &tlvCount) -> int {
+        AppSpawnTlv tlv = {};
+        tlv.tlvType = type;
+        tlv.tlvLen = len;
+        if (sizeof(tlv) > bufLen) {
+            return -1;
+        }
+        int r = memcpy_s(buf, bufLen, &tlv, sizeof(tlv));
+        if (r != 0) {
+            return -1;
+        }
+        realLen = sizeof(tlv);
+        tlvCount = 1;
+        return 0;
+    };
+}
+
+/**
+* @brief DecodeAppSpawnMsg rejects TLV with tlvLen < sizeof(AppSpawnTlv)
+* @note tlvLen in {1,2,3}: non-zero and within buffer but smaller than header size; CheckMsgTlv top guard rejects
+*/
+HWTEST_F(AppSpawnAppMgrTest, App_Spawn_DecodeAppSpawnMsg_003, TestSize.Level0)
+{
+    AppSpawnMgr *mgr = CreateAppSpawnMgr(MODE_FOR_APP_SPAWN);
+    EXPECT_EQ(mgr != nullptr, 1);
+    AppMgrTestHelper testHelper;
+    const uint16_t types[] = {TLV_MSG_FLAGS, TLV_BUNDLE_INFO, TLV_OWNER_INFO,
+                              TLV_DOMAIN_INFO, TLV_INTERNET_INFO};
+    for (size_t i = 0; i < sizeof(types) / sizeof(types[0]); i++) {
+        for (uint16_t badLen = 1; badLen < sizeof(AppSpawnTlv); badLen++) {
+            std::vector<uint8_t> buffer(1024);
+            uint32_t msgLen = 0;
+            int ret = testHelper.AppMgrTestCreateSendMsg(buffer, MSG_APP_SPAWN, msgLen,
+                {AppMgrTestHelper::AppMgrTestAddBaseTlv, MakeBadHeaderTlv(types[i], badLen)});
+            EXPECT_EQ(0, ret);
+            AppSpawnMsgNode *outMsg = nullptr;
+            uint32_t msgRecvLen = 0;
+            uint32_t reminder = 0;
+            EXPECT_EQ(0, GetAppSpawnMsgFromBuffer(buffer.data(), msgLen, &outMsg, &msgRecvLen, &reminder));
+            EXPECT_NE(0, DecodeAppSpawnMsg(outMsg));
+            DeleteAppSpawnMsg(&outMsg);
+        }
+    }
+    DeleteAppSpawnMgr(mgr);
+}
+
+/**
+* @brief DecodeAppSpawnMsg rejects TLV whose payload exceeds the type bound
+* @note Covers the three availLen<=bound refactors in CheckMsgTlv (BUNDLE/OWNER/DOMAIN); oversized payload rejected
+*/
+HWTEST_F(AppSpawnAppMgrTest, App_Spawn_DecodeAppSpawnMsg_004, TestSize.Level0)
+{
+    AppSpawnMgr *mgr = CreateAppSpawnMgr(MODE_FOR_APP_SPAWN);
+    EXPECT_EQ(mgr != nullptr, 1);
+    AppMgrTestHelper testHelper;
+    struct Bound { uint16_t type; uint32_t bound; };
+    const Bound bounds[] = {
+        {TLV_BUNDLE_INFO, sizeof(AppSpawnMsgBundleInfo) + APP_LEN_BUNDLE_NAME},
+        {TLV_OWNER_INFO, APP_OWNER_ID_LEN},
+        {TLV_DOMAIN_INFO, APP_APL_MAX_LEN + sizeof(AppSpawnMsgDomainInfo)},
+    };
+    for (size_t i = 0; i < sizeof(bounds) / sizeof(bounds[0]); i++) {
+        std::vector<uint8_t> buffer(2048);
+        uint32_t msgLen = 0;
+        int ret = testHelper.AppMgrTestCreateSendMsg(buffer, MSG_APP_SPAWN, msgLen, {
+            AppMgrTestHelper::AppMgrTestAddBaseTlv,
+            [&](uint8_t *buf, uint32_t bufLen, uint32_t &realLen, uint32_t &tlvCount) -> int {
+                AppSpawnTlv tlv = {};
+                tlv.tlvType = bounds[i].type;
+                tlv.tlvLen = sizeof(AppSpawnTlv) + bounds[i].bound + 1;
+                if (tlv.tlvLen > bufLen) {
+                    return -1;
+                }
+                int r = memcpy_s(buf, bufLen, &tlv, sizeof(tlv));
+                if (r != 0) {
+                    return -1;
+                }
+                realLen = tlv.tlvLen;
+                tlvCount = 1;
+                return 0;
+            }
+        });
+        EXPECT_EQ(0, ret);
+        AppSpawnMsgNode *outMsg = nullptr;
+        uint32_t msgRecvLen = 0;
+        uint32_t reminder = 0;
+        EXPECT_EQ(0, GetAppSpawnMsgFromBuffer(buffer.data(), msgLen, &outMsg, &msgRecvLen, &reminder));
+        EXPECT_NE(0, DecodeAppSpawnMsg(outMsg));
+        DeleteAppSpawnMsg(&outMsg);
+    }
+    DeleteAppSpawnMgr(mgr);
+}
+
+/**
+* @brief DecodeAppSpawnMsg rejects ext TLV with tlvLen < sizeof(AppSpawnTlvExt)
+* @note tlvLen=sizeof(AppSpawnTlv)=4 (<40); CheckExtTlvInfo guard tlvExt->tlvLen>=sizeof(AppSpawnTlvExt) rejects
+*/
+HWTEST_F(AppSpawnAppMgrTest, App_Spawn_DecodeAppSpawnMsg_005, TestSize.Level0)
+{
+    AppSpawnMgr *mgr = CreateAppSpawnMgr(MODE_FOR_APP_SPAWN);
+    EXPECT_EQ(mgr != nullptr, 1);
+    AppMgrTestHelper testHelper;
+    std::vector<uint8_t> buffer(1024);
+    uint32_t msgLen = 0;
+    int ret = testHelper.AppMgrTestCreateSendMsg(buffer, MSG_APP_SPAWN, msgLen, {
+        AppMgrTestHelper::AppMgrTestAddBaseTlv,
+        [&](uint8_t *buf, uint32_t bufLen, uint32_t &realLen, uint32_t &tlvCount) -> int {
+            AppSpawnTlv tlv = {};
+            tlv.tlvType = TLV_MAX;
+            tlv.tlvLen = sizeof(AppSpawnTlv);
+            if (sizeof(tlv) > bufLen) {
+                return -1;
+            }
+            int r = memcpy_s(buf, bufLen, &tlv, sizeof(tlv));
+            if (r != 0) {
+                return -1;
+            }
+            realLen = sizeof(tlv);
+            tlvCount = 1;
+            return 0;
+        }
+    });
+    EXPECT_EQ(0, ret);
+    AppSpawnMsgNode *outMsg = nullptr;
+    uint32_t msgRecvLen = 0;
+    uint32_t reminder = 0;
+    EXPECT_EQ(0, GetAppSpawnMsgFromBuffer(buffer.data(), msgLen, &outMsg, &msgRecvLen, &reminder));
+    EXPECT_NE(0, DecodeAppSpawnMsg(outMsg));
+    DeleteAppSpawnMsg(&outMsg);
+    DeleteAppSpawnMgr(mgr);
+}
+
+/**
+* @brief DecodeAppSpawnMsg rejects ext TLV whose tlvName is not null-terminated
+* @note tlvName filled with 'A' (no NUL); strnlen check strnlen(name,sizeof)<sizeof rejects
+*/
+HWTEST_F(AppSpawnAppMgrTest, App_Spawn_DecodeAppSpawnMsg_006, TestSize.Level0)
+{
+    AppSpawnMgr *mgr = CreateAppSpawnMgr(MODE_FOR_APP_SPAWN);
+    EXPECT_EQ(mgr != nullptr, 1);
+    AppMgrTestHelper testHelper;
+    std::vector<uint8_t> buffer(1024);
+    uint32_t msgLen = 0;
+    int ret = testHelper.AppMgrTestCreateSendMsg(buffer, MSG_APP_SPAWN, msgLen, {
+        AppMgrTestHelper::AppMgrTestAddBaseTlv,
+        [&](uint8_t *buf, uint32_t bufLen, uint32_t &realLen, uint32_t &tlvCount) -> int {
+            AppSpawnTlvExt tlv = {};
+            tlv.tlvType = TLV_MAX;
+            tlv.tlvLen = sizeof(AppSpawnTlvExt);
+            tlv.dataLen = 0;
+            tlv.dataType = DATA_TYPE_STRING;
+            int r = memset_s(tlv.tlvName, sizeof(tlv.tlvName), 'A', sizeof(tlv.tlvName));
+            if (r != 0) {
+                return -1;
+            }
+            if (sizeof(tlv) > bufLen) {
+                return -1;
+            }
+            r = memcpy_s(buf, bufLen, &tlv, sizeof(tlv));
+            if (r != 0) {
+                return -1;
+            }
+            realLen = sizeof(tlv);
+            tlvCount = 1;
+            return 0;
+        }
+    });
+    EXPECT_EQ(0, ret);
+    AppSpawnMsgNode *outMsg = nullptr;
+    uint32_t msgRecvLen = 0;
+    uint32_t reminder = 0;
+    EXPECT_EQ(0, GetAppSpawnMsgFromBuffer(buffer.data(), msgLen, &outMsg, &msgRecvLen, &reminder));
     EXPECT_NE(0, DecodeAppSpawnMsg(outMsg));
     DeleteAppSpawnMsg(&outMsg);
     DeleteAppSpawnMgr(mgr);
