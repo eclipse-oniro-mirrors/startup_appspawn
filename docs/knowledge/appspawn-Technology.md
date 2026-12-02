@@ -145,19 +145,19 @@ appspawn 部件核心技术框架和机制的知识定义，涵盖价值认知�
 ### 原理（Principles）
 | 子维度 | 内容 |
 |---|---|
-| 核心机制 | 阶段枚举 `AppSpawnHookStage`（`modules/module_engine/include/appspawn_hook.h:57-84`）：SERVER 期（PRELOAD=10/LOCK/ARKWEB_PRELOAD/ARKWEB_UNLOAD/EXIT/APP_ADD/APP_CLEANUP/APP_DIED/SPAWN_ABORT）、PARENT 期（PRE_FORK=20/POST_FORK=21/PRE_RELY=22/POST_RELY=23/MSG_DECODE/UNINSTALL/BOOT_IMG）、CHILD 期（PRE_COLDBOOT=30/EXECUTE/PRE_RELY/POST_RELY/PRE_RUN）。优先级 `HOOK_PRIO_HIGHEST=1000 → COMMON=2000 → DFX_PRELOAD=2500 → SANDBOX=3000 → SANDBOX_MARK_PATH=3500 → PROPERTY=4000 → LOWEST=5000`。注册 API：`AddServerStageHook(stage,prio,hook)`、`AddPreloadHook(prio,hook)`（=SERVER_PRELOAD 封装）、`AddAppSpawnHook(stage,prio,hook)`、`AddProcessMgrHook(stage,prio,hook)`；扩展设施 `RegChildLooper`、`AddVariableReplaceHandler`、`RegisterExpandSandboxCfgHandler`、扩展数据 `ExtDataType{EXT_DATA_NAMESPACE/EXT_DATA_CLONE_APP_GRANT/EXT_DATA_PATH_MARK}`。模块加载：`AppSpawnLoadAutoRunModules(moduleType)`（目录映射 `modules/modulemgr/appspawn_modulemgr.c:29-40`：MODULE_APPSPAWN→`appspawn/appspawn`、MODULE_NWEBSPAWN→`appspawn/nwebspawn`、MODULE_COMMON→`appspawn/common`、MODULE_NATIVESPAWN→`appspawn/nativespawn`）经 ModuleMgrScan 装 `.so`；模块用 `MODULE_CONSTRUCTOR`（constructor 属性封装）自注册。执行器（`modules/modulemgr/appspawn_modulemgr.c`）：`ServerStageHookExecute`（TRAVERSE_STOP_WHEN_ERROR）、`AppSpawnHookExecute(stage,flags,...)`（HOOK_STOP_WHEN_ERROR=0x2）、`ProcessMgrHookExecute`；执行前后计时（PreHookExec/PostHookExec 记 min/max spawn time）。导出面：`modules/module_engine/stub/libappspawn.stub.json`（18 符号）→ 三形态产物：`libappspawn_module_engine`（模块开发 stub）、`libappspawn_stub_versionscript`（主程序链接版本脚本）、`libappspawn_stub_empty`（空 .so 满足加载） |
+| 核心机制 | 阶段枚举 `AppSpawnHookStage`（`modules/module_engine/include/appspawn_hook.h:57-84`）：SERVER 期（PRELOAD=10/LOCK/ARKWEB_PRELOAD/ARKWEB_UNLOAD/EXIT/APP_ADD/APP_CLEANUP/APP_DIED/SPAWN_ABORT）、PARENT 期（PRE_FORK=20/POST_FORK=21/PRE_RELY=22/POST_RELY=23/MSG_DECODE/UNINSTALL/BOOT_IMG）、CHILD 期（PRE_COLDBOOT=30/EXECUTE/PRE_RELY/POST_RELY/PRE_RUN）。优先级 `HOOK_PRIO_HIGHEST=1000 → COMMON=2000 → DFX_PRELOAD=2500 → SANDBOX=3000 → SANDBOX_MARK_PATH=3500 → PROPERTY=4000 → LOWEST=5000`。注册 API：`AddServerStageHook(stage,prio,hook)`、`AddPreloadHook(prio,hook)`（=SERVER_PRELOAD 封装）、`AddAppSpawnHook(stage,prio,hook)`、`AddProcessMgrHook(stage,prio,hook)`；扩展设施 `RegChildLooper`、扩展数据 `ExtDataType{EXT_DATA_NAMESPACE/EXT_DATA_CLONE_APP_GRANT/EXT_DATA_PATH_MARK}`。模块加载：`AppSpawnLoadAutoRunModules(moduleType)`（目录映射 `modules/modulemgr/appspawn_modulemgr.c:29-40`：MODULE_APPSPAWN→`appspawn/appspawn`、MODULE_NWEBSPAWN→`appspawn/nwebspawn`、MODULE_COMMON→`appspawn/common`、MODULE_NATIVESPAWN→`appspawn/nativespawn`）经 ModuleMgrScan 装 `.so`；模块用 `MODULE_CONSTRUCTOR`（constructor 属性封装）自注册。执行器（`modules/modulemgr/appspawn_modulemgr.c`）：`ServerStageHookExecute`（TRAVERSE_STOP_WHEN_ERROR）、`AppSpawnHookExecute(stage,flags,...)`（HOOK_STOP_WHEN_ERROR=0x2）、`ProcessMgrHookExecute`；执行前后计时（PreHookExec/PostHookExec 记 min/max spawn time）。导出面：`modules/module_engine/stub/libappspawn.stub.json`（16 符号）→ 三形态产物：`libappspawn_module_engine`（模块开发 stub）、`libappspawn_stub_versionscript`（主程序链接版本脚本）、`libappspawn_stub_empty`（空 .so 满足加载） |
 | 关键流程 | ASAN 检测模块运行时安装：`AppSpawnModuleMgrInstall(ASAN_MODULE_PATH)`（`/system/lib64/appspawn/libappspawn_asan`）；begetctl 模块管理经 control_fd 与 init 的 modulectl（另一仓） |
 
 ### 使用方式（Usage）
 | 子维度 | 内容 |
 |---|---|
-| 核心 API | `modules/module_engine/include/appspawn_hook.h`（全部注册宏与枚举）；引擎符号只可调 stub json 内 18 个（AddServerStageHook/AddProcessMgrHook/AddAppSpawnHook/AppSpawnHookExecute/AppSpawnEnvClear/GetAppSpawnMsgInfo/GetAppSpawnMsgExtInfo/CheckAppSpawnMsgFlag(s)(Set)/RegChildLooper/MakeDirRec/AddVariableReplaceHandler/GetSpawnedProcess/DumpAppSpawnMsg/AppSpawnDump/RegisterExpandSandboxCfgHandler/GetAppSpawnMgr） |
+| 核心 API | `modules/module_engine/include/appspawn_hook.h`（全部注册宏与枚举）；引擎符号只可调 stub json 内 16 个（AddServerStageHook/AddProcessMgrHook/AddAppSpawnHook/AppSpawnHookExecute/AppSpawnEnvClear/GetAppSpawnMsgInfo/GetAppSpawnMsgExtInfo/CheckAppSpawnMsgFlag(s)(Set)/RegChildLooper/MakeDirRec/GetSpawnedProcess/DumpAppSpawnMsg/AppSpawnDump/GetAppSpawnMgr） |
 
 ### 代码关联（Code）
 | 子维度 | 内容 |
 |---|---|
 | 核心类 | `AppSpawnMgr`；hook 函数签名三型（ServerStageHook/AppSpawnHook/ProcessChangeHook，appspawn_hook.h:102-120） |
-| 核心成员 | `HOOK_STOP_WHEN_ERROR`；`EXPAND_CFG_HANDLER_PRIO_START=3` |
+| 核心成员 | `HOOK_STOP_WHEN_ERROR` |
 | 核心方法 | `ServerStageHookExecute/AppSpawnHookExecute/ProcessMgrHookExecute/AppSpawnExecuteClearEnvHook/AppSpawnExecuteSpawningHook/AppSpawnExecutePreReplyHook/AppSpawnExecutePostReplyHook`（`modules/modulemgr/appspawn_modulemgr.c`）；`AppSpawnLoadAutoRunModules/AppSpawnModuleMgrInstall`（同目录） |
 
 ### 约束与限制（Constraints）
@@ -178,13 +178,13 @@ appspawn 部件核心技术框架和机制的知识定义，涵盖价值认知�
 ### 原理（Principles）
 | 子维度 | 内容 |
 |---|---|
-| 核心机制 | 配置加载（STAGE_SERVER_PRELOAD，`SandboxCommon::LoadAppSandboxConfigCJson`）：读 `etc/sandbox` 目录策略下 `appdata-sandbox.json` + `appdata-sandbox-isolated.json`（构建期已把 64 位/asan 附加配置合入主文件，`etc/BUILD.gn:20-33` + `etc/sandbox/appdata_sandbox_fixer.py`）。挂载执行（STAGE_CHILD_EXECUTE @ HOOK_PRIO_SANDBOX，`SetAppSandboxProperty`，`modules/sandbox/normal/appspawn_sandbox_manager.cpp:26-63`）：APP_FLAGS_NO_SANDBOX 跳过 → CLONE_NEWPID 时先 getprocpid → `EnableSandboxNamespace(appProperty, sandboxNsFlags)`（unshare CLONE_NEWNS；网络隔离附 CLONE_NEWNET + `EnableNewNetNamespace` 写 `/sys/devices/virtual/net/lo/flags` 置 IFF_LOOPBACK）→ 分层挂载：`SetCommonAppSandboxProperty`（common 段：app-base/app-resources/app-nocheck 子段）→ `SetPrivateAppSandboxProperty`（individual 按包名）→ `SetPermissionAppSandboxProperty`/`SetInvertedPermissionAppSandboxProperty`（permission 段按 `ohos.permission.*` 键授权 gids/dec-paths 挂载）→ overlay/资源/HSP/IPC 组段 → `DoAllSymlinkPointslink` → `ChangeCurrentDir` 切根（沙箱根 `/mnt/sandbox/<currentUserId>/<PackageName>`）。占位符替换：`<currentUserId>/<permissionUserId>/<permissionUser>/<PackageName>/<PackageName_index>/<variablePackageName>/<preunlock>/<clonePackageName>/<installPackageName>/<arkWebPackageName>/<hostUserId>/<devModel>`（sandbox_def.h:121-132，可经 `AddVariableReplaceHandler` 扩展）。DEC 下发：`SetDecWithDir/SetDecPolicyWithPermission/SetDecDenyWithDir/SetDecReadOnlyPolicyWithPermission`（SandboxCore 静态方法，`modules/sandbox/normal/sandbox_core.cpp`；`sandbox_dec.c` 只含全局策略函数）：构造 `IoctlDecPolicyBatch{tokenId,timestamp,path[8],pathNum,userId,flag}` 经 `/dev/dec` ioctl（命令 HM_SET_POLICY_ID/DEL/QUERY/CHECK/DESTORY/CONSTRAINT/DENY/SET_PREFIX/ADD_PATH_MARK/SET_IGNORE_CASE，base 's'）批量下发（每批 ≤8 条） |
+| 核心机制 | 配置加载（STAGE_SERVER_PRELOAD，`SandboxCommon::LoadAppSandboxConfigCJson`）：读 `etc/sandbox` 目录策略下 `appdata-sandbox.json` + `appdata-sandbox-isolated.json`（构建期已把 64 位/asan 附加配置合入主文件，`etc/BUILD.gn:20-33` + `etc/sandbox/appdata_sandbox_fixer.py`）。挂载执行（STAGE_CHILD_EXECUTE @ HOOK_PRIO_SANDBOX，`SetAppSandboxProperty`，`modules/sandbox/normal/appspawn_sandbox_manager.cpp:26-63`）：APP_FLAGS_NO_SANDBOX 跳过 → CLONE_NEWPID 时先 getprocpid → `EnableSandboxNamespace(appProperty, sandboxNsFlags)`（unshare CLONE_NEWNS；网络隔离附 CLONE_NEWNET + `EnableNewNetNamespace` 写 `/sys/devices/virtual/net/lo/flags` 置 IFF_LOOPBACK）→ 分层挂载：`SetCommonAppSandboxProperty`（common 段：app-base/app-resources/app-nocheck 子段）→ `SetPrivateAppSandboxProperty`（individual 按包名）→ `SetPermissionAppSandboxProperty`/`SetInvertedPermissionAppSandboxProperty`（permission 段按 `ohos.permission.*` 键授权 gids/dec-paths 挂载）→ overlay/资源/HSP/IPC 组段 → `DoAllSymlinkPointslink` → `ChangeCurrentDir` 切根（沙箱根 `/mnt/sandbox/<currentUserId>/<PackageName>`）。占位符替换：`<currentUserId>/<permissionUserId>/<permissionUser>/<PackageName>/<PackageName_index>/<variablePackageName>/<preunlock>/<clonePackageName>/<installPackageName>/<arkWebPackageName>/<hostUserId>/<devModel>`（sandbox_def.h:121-132）。DEC 下发：`SetDecWithDir/SetDecPolicyWithPermission/SetDecDenyWithDir/SetDecReadOnlyPolicyWithPermission`（SandboxCore 静态方法，`modules/sandbox/normal/sandbox_core.cpp`；`sandbox_dec.c` 只含全局策略函数）：构造 `IoctlDecPolicyBatch{tokenId,timestamp,path[8],pathNum,userId,flag}` 经 `/dev/dec` ioctl（命令 HM_SET_POLICY_ID/DEL/QUERY/CHECK/DESTORY/CONSTRAINT/DENY/SET_PREFIX/ADD_PATH_MARK/SET_IGNORE_CASE，base 's'）批量下发（每批 ≤8 条） |
 | 关键流程 | debug HAP：STAGE_PARENT_PRE_FORK `InstallDebugSandbox`（根 `/mnt/debugtmp/<currentUserId>/debug_hap/<variablePackageName>`）/ MSG_UNINSTALL_DEBUG_HAP 时 `UninstallDebugSandbox`；分身应用：`LoadCloneAppGrantDownloadConfig`（`etc/clone_app/clone_app_download_folder.json`）+ EXT_DATA_CLONE_APP_GRANT；共享目录：`SpawnMountDirToShared`（PRE_FORK）动态目录挂共享；锁屏：STAGE_SERVER_LOCK（见解锁机制）；失败统计 SPAWN_MOUNT_FULL/SPAWN_MOUNT_COUNT 事件 |
 
 ### 使用方式（Usage）
 | 子维度 | 内容 |
 |---|---|
-| 核心 API | 配置即接口：根目录 `appdata-sandbox*.json`（安装 `/etc/sandbox`）；扩展段 `RegisterExpandSandboxCfgHandler(name,prio,handle)`；独立查询 `interfaces/innerkits/dec_util`（`GetDecPathMap` 供 sandbox_manager_service 清理、`GetIgnoreCaseDirs`） |
+| 核心 API | 配置即接口：根目录 `appdata-sandbox*.json`（安装 `/etc/sandbox`）；独立查询 `interfaces/innerkits/dec_util`（`GetDecPathMap` 供 sandbox_manager_service 清理、`GetIgnoreCaseDirs`） |
 
 ### 代码关联（Code）
 | 子维度 | 内容 |
@@ -198,7 +198,7 @@ appspawn 部件核心技术框架和机制的知识定义，涵盖价值认知�
 |---|---|
 | 系统限制 | 挂载发生在子进程（fork 后）执行，不影响服务端 namespace；nweb 渲染沙箱根固定 `/mnt/sandbox/com.ohos.render/` |
 | 并发约束 | 配置树全程只读；debug 沙箱安装发生在父进程 PRE_FORK（需 root 能力在父侧保留） |
-| 安全约束 | `appdata-sandbox*.json` 是应用隔离边界（AGENTS 列为不可随意改动项）；permission 段的 gids/dec-paths 即目录授权，新增需权限评审；`modules/modern/` 为未接线实验代码，禁止当作现行实现引用 |
+| 安全约束 | `appdata-sandbox*.json` 是应用隔离边界（AGENTS 列为不可随意改动项）；permission 段的 gids/dec-paths 即目录授权，新增需权限评审 |
 
 ## 子进程属性设置链（uid/gid/caps/seccomp/selinux/xpm）
 

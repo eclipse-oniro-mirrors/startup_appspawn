@@ -484,7 +484,6 @@ conditional.permission[]
 | SandboxCore | `sandbox_core.h:32` | 沙箱核心逻辑类 |
 | SandboxMountConfig | `sandbox_def.h` | 挂载配置 |
 | SandboxSharedMount | `sandbox_shared_mount.h` | 共享挂载管理 |
-| SandboxContext | `appspawn_hook.h:191` | 沙箱上下文（前向声明） |
 
 ## Cross-Module Interactions
 
@@ -492,8 +491,6 @@ conditional.permission[]
 |-------------|-------------|-----------|-----------|
 | 获取孵化上下文 | standard | AppSpawningCtx | Incoming |
 | 消息解析 | modulemgr_engine | GetAppSpawnMsgInfo | Incoming |
-| 变量替换 | modulemgr_engine | AddVariableReplaceHandler | Outgoing |
-| 扩展沙箱配置 | modulemgr_engine | RegisterExpandSandboxCfgHandler | Outgoing |
 | 日志/工具 | util | APPSPAWN_CHECK 宏 | Outgoing |
 
 ---

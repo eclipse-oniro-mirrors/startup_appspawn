@@ -51,17 +51,12 @@ typedef void *AppSpawnClientHandle;
 typedef struct TagAppSpawnReqMsgMgr AppSpawnReqMsgMgr;
 typedef struct TagAppSpawningCtx AppSpawningCtx;
 typedef struct TagAppSpawnMsg AppSpawnMsg;
-typedef struct TagAppSpawnSandboxCfg  AppSpawnSandboxCfg;
 typedef struct TagAppSpawnExtData AppSpawnExtData;
-typedef struct TagSandboxContext SandboxContext;
 typedef struct TagAppSpawnedProcess AppSpawnedProcess;
 typedef struct TagAppSpawnForkArg AppSpawnForkArg;
 typedef struct TagAppSpawnMsgNode AppSpawnMsgNode;
 typedef struct TagAppSpawnMgr AppSpawnMgr;
-typedef struct TagPathMountNode PathMountNode;
 typedef struct TagMountTestArg MountTestArg;
-typedef struct TagVarExtraData VarExtraData;
-typedef struct TagSandboxSection SandboxSection;
 typedef struct TagAppSpawnNamespace {
     AppSpawnExtData extData;
     int nsSelfPidFd;
@@ -92,38 +87,16 @@ int ProcessMgrRemoveApp(const AppSpawnMgr *content, const AppSpawnedProcessInfo 
 int ProcessMgrAddApp(const AppSpawnMgr *content, const AppSpawnedProcessInfo *appInfo);
 void TryCreateSocket(AppSpawnReqMsgMgr *reqMgr);
 
-int MountAllGroup(const SandboxContext *context, const AppSpawnSandboxCfg *appSandbox,
-                  const cJSON *groups);
-int MountAllHsp(const SandboxContext *context, const cJSON *hsps);
-
 void CheckAndCreateSandboxFile(const char *file);
-int VarPackageNameReplace(const SandboxContext *context,
-    const char *buffer, uint32_t bufferLen, uint32_t *realLen, const VarExtraData *extraData);
-int ReplaceVariableForDepSandboxPath(const SandboxContext *context,
-    const char *buffer, uint32_t bufferLen, uint32_t *realLen, const VarExtraData *extraData);
-int ReplaceVariableForDepSrcPath(const SandboxContext *context,
-    const char *buffer, uint32_t bufferLen, uint32_t *realLen, const VarExtraData *extraData);
-int ReplaceVariableForDepPath(const SandboxContext *context,
-    const char *buffer, uint32_t bufferLen, uint32_t *realLen, const VarExtraData *extraData);
 int SpawnPrepareSandboxCfg(AppSpawnMgr *content, AppSpawningCtx *property);
 unsigned long GetMountModeFromConfig(const cJSON *config, const char *key, unsigned long def);
 uint32_t GetFlagIndexFromJson(const cJSON *config);
-int ParseMountPathsConfig(AppSpawnSandboxCfg *sandbox,
-    const cJSON *mountConfigs, SandboxSection *section, uint32_t type);
-int ParseSymbolLinksConfig(AppSpawnSandboxCfg *sandbox, const cJSON *symbolLinkConfigs,
-    SandboxSection *section);
-int ParseGidTableConfig(AppSpawnSandboxCfg *sandbox, const cJSON *configs, SandboxSection *section);
 
 int AppSpawnColdStartApp(struct AppSpawnContent *content, AppSpawnClient *client);
 void ProcessSignal(const struct signalfd_siginfo *siginfo);
 int CreateClientSocket(uint32_t type, int block);
 void CloseClientSocket(int socketId);
-int ParseAppSandboxConfig(const cJSON *appSandboxConfig, AppSpawnSandboxCfg *sandbox);
-void AddDefaultVariable(void);
 bool CheckDirRecursive(const char *path);
-void CreateDemandSrc(const SandboxContext *context, const PathMountNode *sandboxNode, const MountTestArg *args);
-int CheckSandboxMountNode(const SandboxContext *context,
-    const SandboxSection *section, const PathMountNode *sandboxNode, uint32_t operation);
 int AppSpawnClearEnv(AppSpawnMgr *content, AppSpawningCtx *property);
 int AppSpawnChild(AppSpawnContent *content, AppSpawnClient *client);
 char *GetSpawnNameByRunMode(RunMode mode);
