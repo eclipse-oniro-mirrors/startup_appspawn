@@ -183,6 +183,7 @@ if (!defined(ohos_lite)) {
       external_deps += [
         "selinux:libselinux",
         "selinux_adapter:libhap_restorecon",
+        "selinux_adapter:librestorecon",
       ]
     }
 
@@ -372,6 +373,7 @@ if (!defined(ohos_lite)) {
       external_deps += [
         "selinux:libselinux",
         "selinux_adapter:libhap_restorecon",
+        "selinux_adapter:librestorecon",
       ]
     }
 
