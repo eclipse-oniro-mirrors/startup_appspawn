@@ -28,6 +28,8 @@ extern "C" {
 
 typedef struct {
     char *bundleName;
+    char *nativeModule;   /* native app entry module, optional (native hap only) */
+    char *nativeAbility;  /* native app entry ability, optional (native hap only) */
     char *identityID;
     int uID;
     int gID;
