@@ -79,6 +79,7 @@ static AppSpawnedProcess *CreateTestAppInfo(const char *name)
     appInfo->appUid = CGROUP_TEST_APPUID;
     appInfo->max = 0;
     appInfo->exitStatus = 0;
+    appInfo->isDaemonBin = false;
     int ret = strcpy_s(appInfo->name, strlen(name) + 1, name);
     APPSPAWN_CHECK(ret == 0,
         free(appInfo); return nullptr, "Failed to strcpy process name");
