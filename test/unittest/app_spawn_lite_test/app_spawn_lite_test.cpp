@@ -178,6 +178,11 @@ public:
             "{\"bundleName\":\"nameV\",\"identityID\":\"1234\",\"uID\":1000,\"gID\":1000,\"capability\":\"0\"}"));
         g_badStrings.push_back(std::string(
             "{\"bundleName\": 250,\"identityID\":\"1234\",\"uID\":1000,\"gID\":1000,\"capability\":[0]}"));
+        // native field exceeds max length
+        std::string longNativeName(128, 'm');  // 128 > MAX_NATIVE_NAME_LEN(127)
+        g_badStrings.push_back(std::string(
+            "{\"bundleName\":\"testvalid1\",\"identityID\":\"1234\",\"uID\":1000,\"gID\":1000,"
+            "\"nativeModule\":\"" + longNativeName + "\",\"capability\":[0]}"));
         g_goodStrings.push_back(std::string(
             "{\"bundleName\":\"testvalid1\",\"identityID\":\"1234\",\"uID\":1000,\"gID\":1000,\"capability\":[0]}"));
         g_goodStrings.push_back(std::string(
@@ -188,6 +193,12 @@ public:
             "{\"bundleName\":\"testvalid3\",\"identityID\":\"999\",\"uID\":1002,\"gID\":1002,\"capability\":[]}"));
         g_goodStrings.push_back(std::string(
             "{\"bundleName\":\"testvalid3\",\"identityID\":\"3\",\"uID\":1002,\"gID\":1002,\"capability\":[1,2]}"));
+        g_goodStrings.push_back(std::string(
+            "{\"bundleName\":\"testvalid4\",\"identityID\":\"1213\",\"uID\":1003,\"gID\":1003,"
+            "\"nativeModule\":\"entry\",\"nativeAbility\":\"EntryAbility\",\"capability\":[0]}"));
+        g_goodStrings.push_back(std::string(
+            "{\"bundleName\":\"testvalid5\",\"identityID\":\"1415\",\"uID\":1004,\"gID\":1004,"
+            "\"nativeModule\":\"native\",\"nativeAbility\":\"MainAbility\",\"capability\":[]}"));
     }
 };
 
@@ -208,6 +219,8 @@ HWTEST_F(AppSpawnLiteTest, msgFuncFreeTest_001, TestSize.Level1)
 
     EXPECT_EQ(msgSt.bundleName, nullptr);
     EXPECT_EQ(msgSt.identityID, nullptr);
+    EXPECT_EQ(msgSt.nativeModule, nullptr);
+    EXPECT_EQ(msgSt.nativeAbility, nullptr);
     EXPECT_EQ(msgSt.caps, nullptr);
     EXPECT_EQ(msgSt.uID, -1);
     EXPECT_EQ(msgSt.gID, -1);
@@ -247,6 +260,16 @@ HWTEST_F(AppSpawnLiteTest, msgFuncFreeTest_002, TestSize.Level1)
     FreeMessageSt(&msgSt);
     EXPECT_EQ(msgSt.identityID, nullptr);
 
+    msgSt.nativeModule = (char*)malloc(MALLOC_TEST_LENGTH);
+    EXPECT_TRUE(msgSt.nativeModule != nullptr);
+    FreeMessageSt(&msgSt);
+    EXPECT_EQ(msgSt.nativeModule, nullptr);
+
+    msgSt.nativeAbility = (char*)malloc(MALLOC_TEST_LENGTH);
+    EXPECT_TRUE(msgSt.nativeAbility != nullptr);
+    FreeMessageSt(&msgSt);
+    EXPECT_EQ(msgSt.nativeAbility, nullptr);
+
     msgSt.caps = (unsigned int*)malloc(MALLOC_TEST_LENGTH * sizeof(unsigned int));
     EXPECT_TRUE(msgSt.caps != nullptr);
     FreeMessageSt(&msgSt);
@@ -255,9 +278,13 @@ HWTEST_F(AppSpawnLiteTest, msgFuncFreeTest_002, TestSize.Level1)
     // full test
     msgSt.bundleName = (char*)malloc(MALLOC_TEST_LENGTH);
     msgSt.identityID = (char*)malloc(MALLOC_TEST_LENGTH);
+    msgSt.nativeModule = (char*)malloc(MALLOC_TEST_LENGTH);
+    msgSt.nativeAbility = (char*)malloc(MALLOC_TEST_LENGTH);
     msgSt.caps = (unsigned int*)malloc(MALLOC_TEST_LENGTH * sizeof(unsigned int));
     EXPECT_TRUE(msgSt.bundleName != nullptr);
     EXPECT_TRUE(msgSt.identityID != nullptr);
+    EXPECT_TRUE(msgSt.nativeModule != nullptr);
+    EXPECT_TRUE(msgSt.nativeAbility != nullptr);
     EXPECT_TRUE(msgSt.caps != nullptr);
 
     msgSt.capsCnt = MALLOC_TEST_LENGTH;
@@ -267,6 +294,8 @@ HWTEST_F(AppSpawnLiteTest, msgFuncFreeTest_002, TestSize.Level1)
     FreeMessageSt(&msgSt);
     EXPECT_EQ(msgSt.bundleName, nullptr);
     EXPECT_EQ(msgSt.identityID, nullptr);
+    EXPECT_EQ(msgSt.nativeModule, nullptr);
+    EXPECT_EQ(msgSt.nativeAbility, nullptr);
     EXPECT_EQ(msgSt.caps, nullptr);
     EXPECT_EQ(msgSt.capsCnt, 0);
     EXPECT_EQ(msgSt.uID, -1);
@@ -368,9 +397,24 @@ HWTEST_F(AppSpawnLiteTest, msgFuncSplitTest_002, TestSize.Level1)
     EXPECT_EQ(TEST_GID, msgSt.gID);
     EXPECT_EQ(caps.size(), msgSt.capsCnt);
     EXPECT_NE(msgSt.caps, nullptr);
+    // native fields absent, keep nullptr
+    EXPECT_EQ(msgSt.nativeModule, nullptr);
+    EXPECT_EQ(msgSt.nativeAbility, nullptr);
     for (size_t i = 0; i < caps.size(); ++i) {
         EXPECT_EQ(caps[i], msgSt.caps[i]);
     }
+    FreeMessageSt(&msgSt);
+
+    // native hap message: optional native fields parsed
+    std::string nativeStr =
+        "{\"bundleName\":\"validName\",\"identityID\":\"135\",\"uID\":999,\"gID\":888,"
+        "\"nativeModule\":\"entry\",\"nativeAbility\":\"EntryAbility\",\"capability\":[0, 1, 5]}";
+    ret = SplitMessage(nativeStr.c_str(), nativeStr.length(), &msgSt);
+    EXPECT_EQ(ret, 0);
+    EXPECT_NE(msgSt.nativeModule, nullptr);
+    EXPECT_NE(msgSt.nativeAbility, nullptr);
+    EXPECT_EQ(strcmp("entry", msgSt.nativeModule), 0);
+    EXPECT_EQ(strcmp("EntryAbility", msgSt.nativeAbility), 0);
     FreeMessageSt(&msgSt);
 }
 

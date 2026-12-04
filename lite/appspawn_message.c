@@ -35,6 +35,7 @@ static const size_t MIN_BUNDLE_NAME_LEN = 7;
 static const size_t MAX_IDENTITY_ID_LEN = 24;
 static const size_t MIN_IDENTITY_ID_LEN = 1;
 static const size_t MAX_CAPABILITY_COUNT = 10;
+static const size_t MAX_NATIVE_NAME_LEN = 127;
 
 void FreeMessageSt(MessageSt *targetSt)
 {
@@ -47,6 +48,16 @@ void FreeMessageSt(MessageSt *targetSt)
         if (targetSt->identityID != NULL) {
             free(targetSt->identityID);
             targetSt->identityID = NULL;
+        }
+
+        if (targetSt->nativeModule != NULL) {
+            free(targetSt->nativeModule);
+            targetSt->nativeModule = NULL;
+        }
+
+        if (targetSt->nativeAbility != NULL) {
+            free(targetSt->nativeAbility);
+            targetSt->nativeAbility = NULL;
         }
 
         if (targetSt->caps != NULL) {
@@ -99,6 +110,16 @@ static double ReadNumberItem(cJSON *strItem)
     }
 
     return cJSON_GetNumberValue(strItem);
+}
+
+// native module/ability fields are optional (only sent for native hap):
+// absent or non-string field keeps buf untouched and succeeds
+static int ReadOptionalStringItem(cJSON *strItem, char **buf, size_t maxLen)
+{
+    if (strItem == NULL || !cJSON_IsString(strItem)) {
+        return EC_SUCCESS;
+    }
+    return ReadStringItem(strItem, buf, maxLen, 0);
 }
 
 static int GetCaps(const cJSON *curItem, MessageSt *msgSt)
@@ -188,6 +209,22 @@ int SplitMessage(const char *msg, unsigned int msgLen, MessageSt *msgSt)
     cJSON *gIDItem = cJSON_GetObjectItem(rootJ, "gID");
     msgSt->uID = (int)ReadNumberItem(uIDItem);
     msgSt->gID = (int)ReadNumberItem(gIDItem);
+
+    cJSON *nativeModuleItem = cJSON_GetObjectItem(rootJ, "nativeModule");
+    ret = (int)ReadOptionalStringItem(nativeModuleItem, &(msgSt->nativeModule), MAX_NATIVE_NAME_LEN);
+    if (ret != EC_SUCCESS) {
+        FreeMessageSt(msgSt);
+        cJSON_Delete(rootJ);
+        return ret;
+    }
+
+    cJSON *nativeAbilityItem = cJSON_GetObjectItem(rootJ, "nativeAbility");
+    ret = (int)ReadOptionalStringItem(nativeAbilityItem, &(msgSt->nativeAbility), MAX_NATIVE_NAME_LEN);
+    if (ret != EC_SUCCESS) {
+        FreeMessageSt(msgSt);
+        cJSON_Delete(rootJ);
+        return ret;
+    }
 
     ret = GetCaps(rootJ, msgSt);
     if (ret != EC_SUCCESS) {

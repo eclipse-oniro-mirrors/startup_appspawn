@@ -41,6 +41,11 @@
 #define LOWER_BOUND_GID 100
 #define GRP_NUM 2
 #define DEVMGR_GRP 99
+// injected by TryExecNativeAbility before exec'ing the native entry .bin
+#define OHOS_NATIVE_TOKEN_ENV "OHOS_NATIVE_TOKEN"
+#define OHOS_NATIVE_MODULE_ENV "OHOS_NATIVE_MODULE"
+#define OHOS_NATIVE_BUNDLE_ENV "OHOS_NATIVE_BUNDLE_NAME"
+#define OHOS_NATIVE_ABILITY_ENV "OHOS_NATIVE_ABILITY_NAME"
 
 static int SetAmbientCapability(int cap)
 {
@@ -161,6 +166,18 @@ static int SetCapabilities(struct AppSpawnContent *content, AppSpawnClient *clie
     return 0;
 }
 
+#ifndef APPSPAWN_TEST
+// exec failed after (partial) identity injection: drop them so the legacy
+// dlopen loader (AbilityMain) is not mistaken for the exec'ed native process
+static void ClearNativeExecEnv(void)
+{
+    (void)unsetenv(OHOS_NATIVE_TOKEN_ENV);
+    (void)unsetenv(OHOS_NATIVE_MODULE_ENV);
+    (void)unsetenv(OHOS_NATIVE_BUNDLE_ENV);
+    (void)unsetenv(OHOS_NATIVE_ABILITY_ENV);
+}
+#endif
+
 static void RunChildProcessor(AppSpawnContent *content, AppSpawnClient *client)
 {
     APPSPAWN_LOGI("AbilityMain");
@@ -170,6 +187,20 @@ static void RunChildProcessor(AppSpawnContent *content, AppSpawnClient *client)
         appProperty->message.gID);
 
 #ifndef APPSPAWN_TEST
+    // native hap entry: exec libs/<abi>/<module>.bin via appspawn (bundle/ability
+    // env injected inside); on any non-exec outcome fall back to the legacy
+    // AbilityMain dlopen loader (one-version compatibility, ref SR1.1 DD-2/DD-3)
+    if (appProperty->message.nativeModule != NULL && appProperty->message.nativeAbility != NULL) {
+        int ret = TryExecNativeAbility(appProperty->message.bundleName, appProperty->message.nativeModule,
+            appProperty->message.nativeAbility, appProperty->message.identityID);
+        if (ret == 0) {
+            APPSPAWN_LOGI("[appspawn] native bin not found, fallback to legacy loader, pid %d.", getpid());
+        } else if (ret < 0) {
+            APPSPAWN_LOGE("[appspawn] exec native bin failed, fallback to legacy loader, pid %d.", getpid());
+            ClearNativeExecEnv();
+        }
+        // exec success replaces the process image and never returns
+    }
     if (AbilityMain(appProperty->message.identityID) != 0) {
         APPSPAWN_LOGE("[appspawn] AbilityMain execute failed, pid %d.", getpid());
         exit(0x7f);  // 0x7f: user specified
