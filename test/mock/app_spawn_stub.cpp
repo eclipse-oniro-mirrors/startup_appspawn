@@ -157,8 +157,12 @@ static char g_enterpriseSpaceValue[ENTERPRISE_SPACE_VALUE_LEN] = {0};
 static constexpr uint32_t PARAM_MOCK_VALUE_LEN = 128;
 static char g_cryptoStatus[PARAM_MOCK_VALUE_LEN] = {0};
 static char g_dlpErrorCode[PARAM_MOCK_VALUE_LEN] = {0};
+static char g_subspawnSupport[PARAM_MOCK_VALUE_LEN] = {0};
 int SetParameter(const char *key, const char *value)
 {
+    if (strcmp(key, "const.startup.appspawn_support_subspawn.enable") == 0) {
+        return strcpy_s(g_subspawnSupport, sizeof(g_subspawnSupport), value) == 0 ? 0 : -1;
+    }
     if (strcmp(key, "const.startup.prelink.enable") == 0) {
         g_startupPrelinkExist = true;
         g_startupPrelinkEnable = strcmp(value, "true") == 0 ? true : false;
@@ -264,6 +268,9 @@ static int GetParameterForReqMgrTimeout(uint32_t count, const char *def, char *v
 
 static int GetParameterExt(const char *key, char *value, uint32_t len)
 {
+    if (strcmp(key, "const.startup.appspawn_support_subspawn.enable") == 0) {
+        return strcpy_s(value, len, g_subspawnSupport) == 0 ? strlen(g_subspawnSupport) : -1;
+    }
     if (strcmp(key, "security.dlp.transparent.crypto.status") == 0) {
         return strcpy_s(value, len, g_cryptoStatus) == 0 ? strlen(g_cryptoStatus) : -1;
     }

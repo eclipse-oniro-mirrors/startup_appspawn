@@ -1052,3 +1052,33 @@ HWTEST_F(AppSpawnSpmTest, App_Spawn_Spm_ModuleConstructor_001, TestSize.Level2)
 
     TestDataFactory::FreeAppSpawnMgr(mgr);
 }
+
+/*
+ * @tc.name: SubspawnSpmHooks_001
+ * @tc.desc: Instance FORK must leave inherited SPM references and the original message untouched.
+ * @tc.type: SECU
+ * @tc.require: issue2268
+ */
+HWTEST_F(AppSpawnSpmTest, SubspawnSpmHooks_001, TestSize.Level1)
+{
+    EXPECT_CALL(*mock_, GetAppSpawnMsgInfo(_, _)).Times(0);
+    EXPECT_CALL(*mock_, SpmGetEntry(_, _)).Times(0);
+    EXPECT_CALL(*mock_, SpmIncTokenidRefCnt(_, _)).Times(0);
+    EXPECT_CALL(*mock_, SpmIncUidRefCnt(_, _)).Times(0);
+    EXPECT_CALL(*mock_, SpmDecTokenidRefCnt(_, _)).Times(0);
+    EXPECT_CALL(*mock_, SpmDecUidRefCnt(_, _)).Times(0);
+    AppSpawnMgr mgr = {};
+    mgr.content.mode = MODE_FOR_SUB_SPAWN;
+    AppSpawningCtx ctx = {};
+    AppSpawnMsgNode message = {};
+    ctx.message = &message;
+    ctx.spmRefAdded = SPM_REF_TOKENID | SPM_REF_UID;
+    AppSpawnedProcess appInfo = {};
+    appInfo.spmRefAdded = SPM_REF_TOKENID | SPM_REF_UID;
+    EXPECT_EQ(OnMessageRebuildFromSPM(&mgr, &ctx), 0);
+    EXPECT_EQ(ctx.message, &message);
+    EXPECT_EQ(OnSpawnAbortUpdateRefCount(&mgr, &ctx), 0);
+    EXPECT_EQ(ctx.spmRefAdded, SPM_REF_TOKENID | SPM_REF_UID);
+    EXPECT_EQ(OnAppExitUpdateRefCount(&mgr, &appInfo), 0);
+    EXPECT_EQ(appInfo.spmRefAdded, SPM_REF_TOKENID | SPM_REF_UID);
+}

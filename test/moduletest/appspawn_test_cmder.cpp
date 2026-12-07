@@ -479,9 +479,6 @@ static uint32_t GetMsgTypeFromJson(const cJSON *json)
     if (strcmp(msgType, "MSG_SUBSPAWN_CREATE") == 0) {
         return MSG_SUBSPAWN_CREATE;
     }
-    if (strcmp(msgType, "MSG_SUBSPAWN_SHUTDOWN") == 0) {
-        return MSG_SUBSPAWN_SHUTDOWN;
-    }
     return MSG_APP_SPAWN;
 }
 
@@ -693,29 +690,6 @@ int AppSpawnTestCommander::SendSubspawnForkMsg()
     return ret == 0 ? result.result : ret;
 }
 
-int AppSpawnTestCommander::SendSubspawnShutdownMsg()
-{
-    int ret = LoadSubspawnState();
-    APPSPAWN_CHECK(ret == 0, return ret, "Failed to load subspawn state");
-    APPSPAWN_CHECK(subspawnPid_ > 0, return APPSPAWN_ARG_INVALID, "State has no valid subspawn pid");
-    if (clientHandle_ != nullptr) {
-        AppSpawnClientDestroy(clientHandle_);
-        clientHandle_ = nullptr;
-    }
-    ret = AppSpawnClientInit(APPSPAWN_SERVER_NAME, &clientHandle_);
-    APPSPAWN_CHECK(ret == 0, return ret, "Failed to connect main appspawn");
-    AppSpawnReqMsgHandle reqHandle = INVALID_REQ_HANDLE;
-    ret = CreateMsg(reqHandle, g_defaultAppInfo.c_str(), MSG_SUBSPAWN_SHUTDOWN);
-    APPSPAWN_CHECK(ret == 0, return ret, "Failed to build MSG_SUBSPAWN_SHUTDOWN");
-    ret = AppSpawnReqMsgAddExtInfo(reqHandle, MSG_EXT_NAME_SUBSPAWN_PID,
-        reinterpret_cast<const uint8_t *>(&subspawnPid_), sizeof(subspawnPid_));
-    APPSPAWN_CHECK(ret == 0, AppSpawnReqMsgFree(reqHandle); return ret, "Failed to add subspawn shutdown pid");
-    AppSpawnResult result = {ret, 0};
-    ret = AppSpawnClientSendMsg(clientHandle_, reqHandle, &result);
-    APPSPAWN_LOGI("Subspawn SHUTDOWN transport=%{public}d result=0x%{public}x", ret, result.result);
-    return ret == 0 ? result.result : ret;
-}
-
 int AppSpawnTestCommander::SendSubspawnMsg()
 {
     /* The operation comes from the fixture's msg-type, matching the existing --file convention. */
@@ -728,9 +702,6 @@ int AppSpawnTestCommander::SendSubspawnMsg()
     }
     if (msgType_ == MSG_SUBSPAWN_CREATE) {
         return SendSubspawnCreateMsg();
-    }
-    if (msgType_ == MSG_SUBSPAWN_SHUTDOWN) {
-        return SendSubspawnShutdownMsg();
     }
     return SendSubspawnForkMsg();
 }

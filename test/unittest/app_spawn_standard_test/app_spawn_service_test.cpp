@@ -13,6 +13,7 @@
  * limitations under the License.
  */
 #include <cerrno>
+#include <atomic>
 #include <csignal>
 #include <cstdlib>
 #include <cstring>
@@ -22,12 +23,17 @@
 #include <thread>
 #include <unistd.h>
 #include <sys/wait.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <poll.h>
+#include <chrono>
 
 #include <gtest/gtest.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 
 #include "appspawn_adapter.h"
+#include "appspawn_client.h"
 #include "appspawn_manager.h"
 #include "appspawn_modulemgr.h"
 #include "appspawn_server.h"
@@ -41,14 +47,115 @@
 #include "app_spawn_stub.h"
 #include "app_spawn_test_helper.h"
 
-extern "C" bool IsSubspawnShutdownAllowed(const AppSpawnConnection *connection);
-extern "C" int ProcessSubspawnShutdownMsg(AppSpawnConnection *connection, AppSpawnMsgNode *message);
-
 using namespace testing;
 using namespace testing::ext;
 using namespace OHOS;
 
+namespace {
+constexpr int ABSTRACT_SOCKET_BACKLOG = 8;
+bool g_abstractAuthTest = false;
+std::atomic<bool> g_abstractServerReady{false};
+std::atomic<int> g_rejectedConnections{0};
+LE_IncommingConnect g_realIncoming = nullptr;
+char g_abstractSocketName[sizeof(sockaddr_un::sun_path)] = {};
+
+int CheckSubspawnConnection(const LoopHandle loop, const TaskHandle server)
+{
+    auto *mgr = GetAppSpawnMgr();
+    const RunMode savedMode = mgr->content.mode;
+    mgr->content.mode = MODE_FOR_SUB_SPAWN;
+    const int result = g_realIncoming(loop, server);
+    mgr->content.mode = savedMode;
+    if (result != 0) {
+        g_rejectedConnections.fetch_add(1, std::memory_order_release);
+    }
+    return result;
+}
+} // namespace
+
+extern "C" LE_STATUS __real_LE_CreateStreamServer(const LoopHandle loop, TaskHandle *task,
+    const LE_StreamServerInfo *info);
+
+extern "C" LE_STATUS __wrap_LE_CreateStreamServer(const LoopHandle loop, TaskHandle *task,
+    const LE_StreamServerInfo *info)
+{
+    if (!g_abstractAuthTest) {
+        return __real_LE_CreateStreamServer(loop, task, info);
+    }
+    const int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) {
+        return LE_FAILURE;
+    }
+    sockaddr_un address = {};
+    address.sun_family = AF_UNIX;
+    const size_t length = strlen(g_abstractSocketName);
+    if (memcpy_s(address.sun_path + 1, sizeof(address.sun_path) - 1, g_abstractSocketName, length) != EOK ||
+        bind(fd, reinterpret_cast<sockaddr *>(&address), offsetof(sockaddr_un, sun_path) + 1 + length) != 0 ||
+        listen(fd, ABSTRACT_SOCKET_BACKLOG) != 0) {
+        close(fd);
+        return LE_FAILURE;
+    }
+    LE_StreamServerInfo abstractInfo = *info;
+    abstractInfo.socketId = fd;
+    abstractInfo.baseInfo.flags = TASK_STREAM | TASK_SERVER;
+    g_realIncoming = info->incommingConnect;
+    abstractInfo.incommingConnect = CheckSubspawnConnection;
+    const LE_STATUS result = __real_LE_CreateStreamServer(loop, task, &abstractInfo);
+    if (result != 0) {
+        close(fd);
+    }
+    g_abstractServerReady.store(result == 0, std::memory_order_release);
+    return result;
+}
+
 namespace OHOS {
+namespace {
+constexpr int SUBSPAWN_CONCURRENT_CLIENT_COUNT = 8;
+enum class SubspawnServiceCase {
+    NO_SUBSPAWN_CASE,
+    MATCHING_INSTANCE,
+    DIFFERENT_BUNDLE,
+    PENDING_CREATE,
+    CONCURRENT_CREATE
+};
+struct SubspawnServiceScenario {
+    SubspawnServiceCase kind = SubspawnServiceCase::NO_SUBSPAWN_CASE;
+    std::atomic<bool> cleanup{false};
+    std::atomic<bool> setupOk{false};
+    std::atomic<bool> preserved{false};
+    std::atomic<int> forkCalls{0};
+    int createRequests = 0;
+    AppSpawningCtx *firstCreate = nullptr; // Only the service loop accesses this pointer.
+    AppSpawningCtx *pending = nullptr; // Only the service loop accesses this pointer.
+};
+std::atomic<SubspawnServiceScenario *> g_subspawnScenario{nullptr};
+int ConfigureSubspawnServiceCase(AppSpawnMgr *mgr, AppSpawningCtx *property);
+AppSpawnReqMsgHandle CreateSubspawnServiceRequest(const char *bundle, uid_t uid);
+constexpr pid_t SUBSPAWN_FAKE_CREATED_PID = 1000000000; // Outside Linux pid_max; never a real process.
+constexpr pid_t SUBSPAWN_OTHER_UID_PID = 123456781;
+constexpr pid_t SUBSPAWN_MATCHING_PID = 123456782;
+constexpr pid_t SUBSPAWN_DIFFERENT_BUNDLE_PID = 123456783;
+constexpr uid_t SUBSPAWN_SERVICE_UID = 20010029;
+constexpr char SUBSPAWN_SERVICE_BUNDLE[] = "com.example.subspawn.service";
+constexpr char SUBSPAWN_SUPPORT_PARAMETER[] = "const.startup.appspawn_support_subspawn.enable";
+} // namespace
+
+extern "C" int __real_AppSpawnProcessMsg(AppSpawnContent *content, AppSpawnClient *client, pid_t *pid);
+
+extern "C" int __wrap_AppSpawnProcessMsg(AppSpawnContent *content, AppSpawnClient *client, pid_t *pid)
+{
+    auto *scenario = g_subspawnScenario.load(std::memory_order_acquire);
+    if (scenario == nullptr || scenario->kind != SubspawnServiceCase::CONCURRENT_CREATE) {
+        return __real_AppSpawnProcessMsg(content, client, pid);
+    }
+    scenario->forkCalls.fetch_add(1, std::memory_order_release);
+    if (scenario->firstCreate == nullptr) {
+        scenario->firstCreate = reinterpret_cast<AppSpawningCtx *>(client);
+    }
+    *pid = SUBSPAWN_FAKE_CREATED_PID;
+    return 0;
+}
+
 class AppSpawnServiceTest : public testing::Test {
 public:
     static void SetUpTestCase() {}
@@ -59,6 +166,13 @@ public:
         GTEST_LOG_(INFO) << info->test_suite_name() << "." << info->name() << " start";
         APPSPAWN_LOGI("%{public}s.%{public}s start", info->test_suite_name(), info->name());
 
+        ASSERT_EQ(SetParameter(SUBSPAWN_SUPPORT_PARAMETER,
+            strncmp(info->name(), "SubspawnCreate_", strlen("SubspawnCreate_")) == 0 ? "1" : ""), 0);
+        g_abstractAuthTest = strcmp(info->name(), "OnConnection_002") == 0;
+        g_abstractServerReady.store(false);
+        g_rejectedConnections.store(0);
+        ASSERT_GT(snprintf_s(g_abstractSocketName, sizeof(g_abstractSocketName),
+            sizeof(g_abstractSocketName) - 1, "appspawn-ut-auth-%d", getpid()), 0);
         testServer = std::make_unique<OHOS::AppSpawnTestServer>("appspawn -mode appspawn");
         if (testServer != nullptr) {
             testServer->Start(nullptr);
@@ -66,8 +180,32 @@ public:
     }
     void TearDown()
     {
+        if (g_subspawnScenario.load(std::memory_order_acquire) == &scenario_) {
+            EXPECT_EQ(SetParameter(SUBSPAWN_SUPPORT_PARAMETER, "1"), 0);
+            scenario_.cleanup.store(true, std::memory_order_release);
+            AppSpawnClientHandle client = nullptr;
+            if (AppSpawnClientInit(APPSPAWN_SERVER_NAME, &client) == 0) {
+                auto request = CreateSubspawnServiceRequest(SUBSPAWN_SERVICE_BUNDLE, SUBSPAWN_SERVICE_UID);
+                AppSpawnResult result = {};
+                if (request != INVALID_REQ_HANDLE) {
+                    EXPECT_EQ(AppSpawnClientSendMsg(client, request, &result), 0);
+                    EXPECT_EQ(result.result, APPSPAWN_SUBSPAWN_INSTANCE_INVALID);
+                    EXPECT_TRUE(scenario_.preserved.load(std::memory_order_acquire));
+                } else {
+                    ADD_FAILURE() << "Failed to build subspawn cleanup request";
+                }
+                AppSpawnClientDestroy(client);
+            } else {
+                ADD_FAILURE() << "Failed to create subspawn cleanup client";
+            }
+        }
         if (testServer != nullptr) {
             testServer->Stop();
+        }
+        EXPECT_EQ(SetParameter(SUBSPAWN_SUPPORT_PARAMETER, ""), 0);
+        g_abstractAuthTest = false;
+        if (g_subspawnScenario.load(std::memory_order_acquire) == &scenario_) {
+            g_subspawnScenario.store(nullptr, std::memory_order_release);
         }
 
         const TestInfo *info = UnitTest::GetInstance()->current_test_info();
@@ -75,7 +213,43 @@ public:
         APPSPAWN_LOGI("%{public}s.%{public}s end", info->test_suite_name(), info->name());
     }
 public:
+    bool ProbeServiceReady(AppSpawnClientHandle client)
+    {
+        auto request = testServer->CreateMsg(client, MSG_DUMP, 0);
+        if (request == INVALID_REQ_HANDLE) {
+            return false;
+        }
+        AppSpawnResult result = {};
+        return AppSpawnClientSendMsg(client, request, &result) == 0 && result.result == 0;
+    }
+
+    bool ActivateSubspawnCase(SubspawnServiceCase kind)
+    {
+        // Register once; an inactive hook returns without changing any request.
+        static const int registered =
+            AddAppSpawnHook(STAGE_CREATE_SUBSPAWN_PRE_FORK, HOOK_PRIO_LOWEST, ConfigureSubspawnServiceCase);
+        if (registered != 0) {
+            return false;
+        }
+        scenario_.kind = kind;
+        g_subspawnScenario.store(&scenario_, std::memory_order_release);
+        return true;
+    }
+
+    int SubspawnForkCalls() const
+    {
+        return scenario_.forkCalls.load(std::memory_order_acquire);
+    }
+
+    bool SubspawnSetupSucceeded() const
+    {
+        return scenario_.setupOk.load(std::memory_order_acquire);
+    }
+
     std::unique_ptr<OHOS::AppSpawnTestServer> testServer = nullptr;
+
+private:
+    SubspawnServiceScenario scenario_;
 };
 
 /**
@@ -1276,192 +1450,6 @@ HWTEST_F(AppSpawnSingleThreadTest, AppSpawnSingleThreadCheck_002, TestSize.Level
     EXPECT_EQ(WEXITSTATUS(status), 0);
 }
 
-class AppSpawnSubspawnShutdownTest : public testing::Test {
-protected:
-    void SetUp() override
-    {
-        ownsMgr_ = GetAppSpawnMgr() == nullptr;
-        mgr_ = CreateAppSpawnMgr(MODE_FOR_APP_SPAWN);
-        ASSERT_NE(mgr_, nullptr);
-        savedMode_ = mgr_->content.mode;
-        savedName_ = mgr_->content.longProcName;
-        mgr_->content.mode = MODE_FOR_APP_SPAWN;
-        mgr_->content.longProcName = const_cast<char *>(APPSPAWN_SERVER_NAME);
-        connection_.peerCredValid = true;
-    }
-
-    void TearDown() override
-    {
-        if (mgr_ == nullptr) {
-            return;
-        }
-        if (child_ > 0) {
-            auto *process = GetSubspawnProcess(child_);
-            if (process != nullptr) {
-                TerminateSpawnedProcess(process);
-            }
-            pid_t ret;
-            do {
-                ret = waitpid(child_, nullptr, WNOHANG);
-            } while (ret < 0 && errno == EINTR);
-            if (ret == 0) {
-                (void)kill(child_, SIGKILL);
-                do {
-                    ret = waitpid(child_, nullptr, 0);
-                } while (ret < 0 && errno == EINTR);
-            }
-        }
-        mgr_->content.mode = savedMode_;
-        mgr_->content.longProcName = savedName_;
-        if (ownsMgr_) {
-            DeleteAppSpawnMgr(mgr_);
-        }
-    }
-
-    void StartChild()
-    {
-        // 阻塞 SIGTERM 直到默认处理函数安装完成，避免父进程发信号时的竞态。
-        sigset_t mask;
-        sigset_t oldMask;
-        ASSERT_EQ(sigemptyset(&mask), 0);
-        ASSERT_EQ(sigaddset(&mask, SIGTERM), 0);
-        ASSERT_EQ(pthread_sigmask(SIG_BLOCK, &mask, &oldMask), 0);
-        child_ = fork();
-        if (child_ == 0) {
-            if (signal(SIGTERM, SIG_DFL) == SIG_ERR || sigprocmask(SIG_UNBLOCK, &mask, nullptr) != 0) {
-                _exit(EXIT_FAILURE);
-            }
-            constexpr unsigned int CHILD_TIMEOUT_SEC = 10;
-            unsigned int remainingSeconds = CHILD_TIMEOUT_SEC;
-            while (remainingSeconds > 0) {
-                remainingSeconds = sleep(remainingSeconds);
-            }
-            _exit(EXIT_FAILURE);
-        }
-        ASSERT_EQ(pthread_sigmask(SIG_SETMASK, &oldMask, nullptr), 0);
-        ASSERT_GT(child_, 0);
-    }
-
-    AppSpawningCtx *CreateRequest(pid_t pid, uint32_t pidSize, const char *bundle, uid_t uid)
-    {
-        AppSpawnReqMsgHandle request = INVALID_REQ_HANDLE;
-        if (AppSpawnReqMsgCreate(MSG_SUBSPAWN_SHUTDOWN, bundle, &request) != 0) {
-            return nullptr;
-        }
-        AppDacInfo dac = {};
-        dac.uid = uid;
-        dac.gid = uid;
-        if (AppSpawnReqMsgSetBundleInfo(request, 0, bundle) != 0 ||
-            AppSpawnReqMsgSetAppAccessToken(request, 1) != 0 ||
-            AppSpawnReqMsgSetAppDomainInfo(request, 0, "normal") != 0 ||
-            AppSpawnReqMsgSetAppDacInfo(request, &dac) != 0 ||
-            (pidSize != 0 && AppSpawnReqMsgAddExtInfo(request, MSG_EXT_NAME_SUBSPAWN_PID,
-                reinterpret_cast<const uint8_t *>(&pid), pidSize) != 0)) {
-            AppSpawnReqMsgFree(request);
-            return nullptr;
-        }
-        AppSpawnTestHelper helper;
-        return helper.GetAppProperty(nullptr, request);
-    }
-
-    static constexpr const char *BUNDLE = "com.example.subspawn.ut";
-    static constexpr uid_t TEST_UID = 20010029;
-    using RequestPtr = std::unique_ptr<AppSpawningCtx, decltype(&DeleteAppSpawningCtx)>;
-    AppSpawnMgr *mgr_ = nullptr;
-    AppSpawnConnection connection_ = {};
-    pid_t child_ = -1;
-    bool ownsMgr_ = false;
-    RunMode savedMode_ = MODE_FOR_APP_SPAWN;
-    char *savedName_ = nullptr;
-};
-
-HWTEST_F(AppSpawnSubspawnShutdownTest, SubspawnShutdownRejectsWrongService, TestSize.Level0)
-{
-    mgr_->content.mode = MODE_FOR_NATIVE_SPAWN;
-    EXPECT_EQ(ProcessSubspawnShutdownMsg(&connection_, nullptr), APPSPAWN_SUBSPAWN_INSTANCE_INVALID);
-    mgr_->content.mode = MODE_FOR_APP_SPAWN;
-    mgr_->content.longProcName = const_cast<char *>(SUBSPAWN_SERVER_NAME);
-    EXPECT_EQ(ProcessSubspawnShutdownMsg(&connection_, nullptr), APPSPAWN_SUBSPAWN_INSTANCE_INVALID);
-}
-
-HWTEST_F(AppSpawnSubspawnShutdownTest, SubspawnShutdownRejectsInvalidPid, TestSize.Level0)
-{
-    struct {
-        pid_t pid;
-        uint32_t size;
-    } cases[] = {{1, 0}, {1, sizeof(pid_t) - 1}, {0, sizeof(pid_t)}, {-1, sizeof(pid_t)}};
-    for (const auto &item : cases) {
-        SCOPED_TRACE(item.size);
-        RequestPtr ctx(CreateRequest(item.pid, item.size, BUNDLE, TEST_UID), &DeleteAppSpawningCtx);
-        ASSERT_NE(ctx, nullptr);
-        ASSERT_EQ(CheckAppSpawnMsg(ctx->message), 0);
-        EXPECT_EQ(ProcessSubspawnShutdownMsg(&connection_, ctx->message), APPSPAWN_SUBSPAWN_INSTANCE_INVALID);
-    }
-}
-
-HWTEST_F(AppSpawnSubspawnShutdownTest, SubspawnShutdownValidatesIdentityAndReapsChild, TestSize.Level0)
-{
-    ASSERT_NO_FATAL_FAILURE(StartChild());
-    RequestPtr request(CreateRequest(child_, sizeof(child_), BUNDLE, TEST_UID), &DeleteAppSpawningCtx);
-    ASSERT_NE(request, nullptr);
-    ASSERT_EQ(CheckAppSpawnMsg(request->message), 0);
-    ASSERT_EQ(GetSubspawnProcess(child_), nullptr);
-    EXPECT_EQ(ProcessSubspawnShutdownMsg(&connection_, request->message), APPSPAWN_SUBSPAWN_INSTANCE_INVALID);
-    auto *process = AddSubspawnProcess(child_, BUNDLE, 0, false, 0);
-    ASSERT_NE(process, nullptr);
-    process->uid = TEST_UID;
-    RequestPtr wrongUid(CreateRequest(child_, sizeof(child_), BUNDLE, TEST_UID + 1), &DeleteAppSpawningCtx);
-    RequestPtr wrongBundle(CreateRequest(child_, sizeof(child_), "com.example.other", TEST_UID), &DeleteAppSpawningCtx);
-    ASSERT_NE(wrongUid, nullptr);
-    ASSERT_NE(wrongBundle, nullptr);
-    EXPECT_EQ(ProcessSubspawnShutdownMsg(&connection_, wrongUid->message), APPSPAWN_SUBSPAWN_INSTANCE_INVALID);
-    ASSERT_EQ(GetSubspawnProcess(child_), process);
-    EXPECT_EQ(ProcessSubspawnShutdownMsg(&connection_, wrongBundle->message), APPSPAWN_SUBSPAWN_INSTANCE_INVALID);
-    ASSERT_EQ(GetSubspawnProcess(child_), process);
-    ASSERT_EQ(ProcessSubspawnShutdownMsg(&connection_, request->message), 0);
-    EXPECT_EQ(GetSubspawnProcess(child_), nullptr);
-    EXPECT_EQ(waitpid(child_, nullptr, WNOHANG), -1);
-    EXPECT_EQ(errno, ECHILD);
-}
-
-HWTEST_F(AppSpawnSubspawnShutdownTest, SubspawnShutdownRequiresVerifiedPeer, TestSize.Level0)
-{
-    AppSpawnConnection connection = {};
-    EXPECT_FALSE(IsSubspawnShutdownAllowed(nullptr));
-    EXPECT_FALSE(IsSubspawnShutdownAllowed(&connection));
-    connection.peerUid = 5523;
-    EXPECT_FALSE(IsSubspawnShutdownAllowed(&connection));
-    EXPECT_EQ(ProcessSubspawnShutdownMsg(nullptr, nullptr), APPSPAWN_SUBSPAWN_INSTANCE_INVALID);
-}
-
-HWTEST_F(AppSpawnSubspawnShutdownTest, SubspawnShutdownAllowsOnlyControlPeers, TestSize.Level0)
-{
-    AppSpawnConnection connection = {};
-    connection.peerCredValid = true;
-    connection.peerUid = 0;
-    EXPECT_TRUE(IsSubspawnShutdownAllowed(&connection));
-    connection.peerUid = 5523;
-    EXPECT_TRUE(IsSubspawnShutdownAllowed(&connection));
-    const uid_t deniedUids[] = {2000, 3350, 1090, 20010043, static_cast<uid_t>(-1)};
-    for (uid_t uid : deniedUids) {
-        connection.peerUid = uid;
-        EXPECT_FALSE(IsSubspawnShutdownAllowed(&connection));
-    }
-}
-
-HWTEST_F(AppSpawnSubspawnShutdownTest, SubspawnShutdownAuthorizesBeforeMessageValidation, TestSize.Level0)
-{
-    const uid_t deniedUids[] = {2000, 3350, 1090, 20010043};
-    for (uid_t uid : deniedUids) {
-        connection_.peerUid = uid;
-        EXPECT_EQ(ProcessSubspawnShutdownMsg(&connection_, nullptr), APPSPAWN_SUBSPAWN_INSTANCE_INVALID);
-    }
-    connection_.peerUid = 0;
-    EXPECT_EQ(ProcessSubspawnShutdownMsg(&connection_, nullptr), APPSPAWN_MSG_INVALID);
-    connection_.peerUid = 5523;
-    EXPECT_EQ(ProcessSubspawnShutdownMsg(&connection_, nullptr), APPSPAWN_MSG_INVALID);
-}
-
 HWTEST_F(AppSpawnServiceTest, SubspawnEarlyParseRejectsInvalidBootstrapArguments, TestSize.Level0)
 {
     char program[] = "subspawn";
@@ -1494,4 +1482,462 @@ HWTEST_F(AppSpawnServiceTest, SubspawnEarlyParseRejectsInvalidBootstrapArguments
         EXPECT_EQ(SubspawnEarlyParse(5, argv), -1);
     }
 }
+
+namespace {
+
+AppSpawnReqMsgHandle CreateSubspawnServiceRequest(const char *bundle, uid_t uid)
+{
+    AppSpawnReqMsgHandle request = INVALID_REQ_HANDLE;
+    if (AppSpawnReqMsgCreate(MSG_SUBSPAWN_CREATE, bundle, &request) != 0) {
+        return INVALID_REQ_HANDLE;
+    }
+    AppDacInfo dac = {};
+    dac.uid = uid;
+    dac.gid = uid;
+    if (AppSpawnReqMsgSetBundleInfo(request, 0, bundle) != 0 ||
+        AppSpawnReqMsgSetAppDomainInfo(request, 0, "normal") != 0 ||
+        AppSpawnReqMsgSetAppAccessToken(request, 0x12345678) != 0 || AppSpawnReqMsgSetAppDacInfo(request, &dac) != 0) {
+        AppSpawnReqMsgFree(request);
+        return INVALID_REQ_HANDLE;
+    }
+    return request;
+}
+
+bool CleanupPendingSubspawnCase(AppSpawnMgr *mgr, SubspawnServiceScenario *scenario)
+{
+    bool found = false;
+    for (ListNode *node = mgr->appSpawnQueue.next; node != &mgr->appSpawnQueue; node = node->next) {
+        if (ListEntry(node, AppSpawningCtx, node) == scenario->pending) {
+            found = true;
+            break;
+        }
+    }
+    const bool preserved = found && scenario->pending->state == APP_STATE_SPAWNING;
+    if (found) {
+        DeleteAppSpawningCtx(scenario->pending);
+    }
+    scenario->pending = nullptr;
+    return preserved;
+}
+
+bool CleanupSubspawnServiceCase(AppSpawnMgr *mgr, SubspawnServiceScenario *scenario)
+{
+    if (scenario->kind == SubspawnServiceCase::PENDING_CREATE) {
+        return CleanupPendingSubspawnCase(mgr, scenario);
+    }
+    if (scenario->kind == SubspawnServiceCase::CONCURRENT_CREATE) {
+        auto *process = GetSubspawnProcess(SUBSPAWN_FAKE_CREATED_PID);
+        const bool preserved = process != nullptr && OH_ListGetCnt(&mgr->subspawnQueue) == 1;
+        if (process != nullptr) {
+            TerminateSpawnedProcess(process);
+        }
+        return preserved;
+    }
+    const bool matching = scenario->kind == SubspawnServiceCase::MATCHING_INSTANCE;
+    const pid_t first = matching ? SUBSPAWN_OTHER_UID_PID : SUBSPAWN_DIFFERENT_BUNDLE_PID;
+    const pid_t last = matching ? SUBSPAWN_MATCHING_PID : first;
+    bool preserved = true;
+    for (pid_t pid = first; pid <= last; ++pid) {
+        auto *process = GetSubspawnProcess(pid);
+        preserved = preserved && process != nullptr;
+        if (process != nullptr) {
+            TerminateSpawnedProcess(process);
+        }
+    }
+    return preserved;
+}
+
+int SetupSubspawnServiceCase(SubspawnServiceScenario *scenario)
+{
+    if (scenario->kind == SubspawnServiceCase::CONCURRENT_CREATE) {
+        scenario->setupOk.store(true, std::memory_order_release);
+        return 0;
+    }
+    if (scenario->kind == SubspawnServiceCase::PENDING_CREATE) {
+        auto request = CreateSubspawnServiceRequest(SUBSPAWN_SERVICE_BUNDLE, SUBSPAWN_SERVICE_UID);
+        if (request == INVALID_REQ_HANDLE) {
+            return APPSPAWN_SYSTEM_ERROR;
+        }
+        AppSpawnTestHelper helper;
+        scenario->pending = helper.GetAppProperty(nullptr, request);
+        if (scenario->pending == nullptr) {
+            return APPSPAWN_SYSTEM_ERROR;
+        }
+        scenario->pending->state = APP_STATE_SPAWNING;
+    } else {
+        const bool matching = scenario->kind == SubspawnServiceCase::MATCHING_INSTANCE;
+        const pid_t pid = matching ? SUBSPAWN_OTHER_UID_PID : SUBSPAWN_DIFFERENT_BUNDLE_PID;
+        auto *process = AddSubspawnProcess(pid, "com.example.other", 0, false, 0);
+        if (process == nullptr) {
+            return APPSPAWN_SYSTEM_ERROR;
+        }
+        process->uid = matching ? SUBSPAWN_SERVICE_UID + 1 : SUBSPAWN_SERVICE_UID;
+        if (matching) {
+            process = AddSubspawnProcess(SUBSPAWN_MATCHING_PID, SUBSPAWN_SERVICE_BUNDLE, 0, false, 0);
+            if (process == nullptr) {
+                return APPSPAWN_SYSTEM_ERROR;
+            }
+            process->uid = SUBSPAWN_SERVICE_UID;
+        }
+    }
+    scenario->setupOk.store(true, std::memory_order_release);
+    return 0;
+}
+
+int ConfigureSubspawnServiceCase(AppSpawnMgr *mgr, AppSpawningCtx *property)
+{
+    (void)property;
+    auto *scenario = g_subspawnScenario.load(std::memory_order_acquire);
+    if (scenario == nullptr) {
+        return 0;
+    }
+    if (scenario->cleanup.load(std::memory_order_acquire)) {
+        const bool preserved = CleanupSubspawnServiceCase(mgr, scenario);
+        scenario->preserved.store(preserved, std::memory_order_release);
+        // Stop before fork; AbortSpawnAndCleanup still runs on the ordinary service path.
+        return APPSPAWN_SUBSPAWN_INSTANCE_INVALID;
+    }
+    if (scenario->kind == SubspawnServiceCase::CONCURRENT_CREATE &&
+        ++scenario->createRequests == SUBSPAWN_CONCURRENT_CLIENT_COUNT) {
+        // Keep the first request pending until every competing request has reached the real reuse check.
+        if (scenario->firstCreate == nullptr) {
+            return APPSPAWN_SYSTEM_ERROR;
+        }
+        const int result = 0;
+        if (write(scenario->firstCreate->forkCtx.fd[1], &result, sizeof(result)) != sizeof(result)) {
+            return APPSPAWN_SYSTEM_ERROR;
+        }
+    }
+    return scenario->setupOk.load(std::memory_order_acquire) ? 0 : SetupSubspawnServiceCase(scenario);
+}
+} // namespace
+
+/*
+ * @tc.name: SubspawnCreate_001
+ * @tc.desc: Real client/server CREATE reuses the matching instance and skips another UID's record.
+ * @tc.type: FUNC
+ * @tc.require: issue2268
+ */
+HWTEST_F(AppSpawnServiceTest, SubspawnCreate_001, TestSize.Level1)
+{
+    AppSpawnClientHandle handle = nullptr;
+    ASSERT_EQ(AppSpawnClientInit(APPSPAWN_SERVER_NAME, &handle), 0);
+    std::unique_ptr<void, decltype(&AppSpawnClientDestroy)> client(handle, AppSpawnClientDestroy);
+    ASSERT_TRUE(ProbeServiceReady(client.get()));
+    ASSERT_TRUE(ActivateSubspawnCase(SubspawnServiceCase::MATCHING_INSTANCE));
+    auto request = CreateSubspawnServiceRequest(SUBSPAWN_SERVICE_BUNDLE, SUBSPAWN_SERVICE_UID);
+    ASSERT_NE(request, INVALID_REQ_HANDLE);
+    AppSpawnResult result = {};
+    EXPECT_EQ(AppSpawnClientSendMsg(client.get(), request, &result), 0);
+    EXPECT_EQ(result.result, 0);
+    EXPECT_EQ(result.pid, SUBSPAWN_MATCHING_PID);
+    EXPECT_TRUE(SubspawnSetupSucceeded());
+}
+
+/*
+ * @tc.name: SubspawnCreate_002
+ * @tc.desc: Real CREATE rejects a UID already associated with a different bundle without removing the instance.
+ * @tc.type: SECU
+ * @tc.require: issue2268
+ */
+HWTEST_F(AppSpawnServiceTest, SubspawnCreate_002, TestSize.Level2)
+{
+    AppSpawnClientHandle handle = nullptr;
+    ASSERT_EQ(AppSpawnClientInit(APPSPAWN_SERVER_NAME, &handle), 0);
+    std::unique_ptr<void, decltype(&AppSpawnClientDestroy)> client(handle, AppSpawnClientDestroy);
+    ASSERT_TRUE(ProbeServiceReady(client.get()));
+    ASSERT_TRUE(ActivateSubspawnCase(SubspawnServiceCase::DIFFERENT_BUNDLE));
+    auto request = CreateSubspawnServiceRequest(SUBSPAWN_SERVICE_BUNDLE, SUBSPAWN_SERVICE_UID);
+    ASSERT_NE(request, INVALID_REQ_HANDLE);
+    AppSpawnResult result = {};
+    EXPECT_EQ(AppSpawnClientSendMsg(client.get(), request, &result), 0);
+    EXPECT_EQ(result.result, APPSPAWN_SUBSPAWN_INSTANCE_INVALID);
+    EXPECT_EQ(result.pid, 0);
+    EXPECT_TRUE(SubspawnSetupSucceeded());
+}
+
+/*
+ * @tc.name: SubspawnCreate_003
+ * @tc.desc: Real CREATE refuses a second request for the UID while creation is already pending.
+ * @tc.type: SECU
+ * @tc.require: issue2268
+ */
+HWTEST_F(AppSpawnServiceTest, SubspawnCreate_003, TestSize.Level2)
+{
+    AppSpawnClientHandle handle = nullptr;
+    ASSERT_EQ(AppSpawnClientInit(APPSPAWN_SERVER_NAME, &handle), 0);
+    std::unique_ptr<void, decltype(&AppSpawnClientDestroy)> client(handle, AppSpawnClientDestroy);
+    ASSERT_TRUE(ProbeServiceReady(client.get()));
+    ASSERT_TRUE(ActivateSubspawnCase(SubspawnServiceCase::PENDING_CREATE));
+    auto request = CreateSubspawnServiceRequest(SUBSPAWN_SERVICE_BUNDLE, SUBSPAWN_SERVICE_UID);
+    ASSERT_NE(request, INVALID_REQ_HANDLE);
+    AppSpawnResult result = {};
+    EXPECT_EQ(AppSpawnClientSendMsg(client.get(), request, &result), 0);
+    EXPECT_EQ(result.result, APPSPAWN_SUBSPAWN_INSTANCE_INVALID);
+    EXPECT_EQ(result.pid, 0);
+    EXPECT_TRUE(SubspawnSetupSucceeded());
+}
+
+namespace {
+using SubspawnTestClient = std::unique_ptr<AppSpawnReqMsgMgr, decltype(&free)>;
+constexpr uint32_t CONCURRENT_CLIENT_TIMEOUT_SECONDS = 2;
+
+bool InitConcurrentClients(SubspawnTestClient *clients)
+{
+    size_t initialized = 0;
+    for (size_t index = 0; index < SUBSPAWN_CONCURRENT_CLIENT_COUNT; ++index) {
+        auto *allocated = static_cast<AppSpawnReqMsgMgr *>(calloc(1, sizeof(AppSpawnReqMsgMgr) + RECV_BLOCK_LEN));
+        if (allocated == nullptr) {
+            for (size_t i = 0; i < initialized; ++i) {
+                pthread_mutex_destroy(&clients[i]->mutex);
+            }
+            return false;
+        }
+        auto &client = clients[index];
+        client.reset(allocated);
+        client->type = CLIENT_FOR_APPSPAWN;
+        client->timeout = CONCURRENT_CLIENT_TIMEOUT_SECONDS;
+        client->maxRetryCount = MAX_RETRY_SEND_COUNT;
+        client->msgNextId = 1;
+        client->socketId = -1;
+        OH_ListInit(&client->recvBlock.node);
+        client->recvBlock.blockSize = RECV_BLOCK_LEN;
+        if (pthread_mutex_init(&client->mutex, nullptr) != 0) {
+            for (size_t i = 0; i < initialized; ++i) {
+                pthread_mutex_destroy(&clients[i]->mutex);
+            }
+            return false;
+        }
+        ++initialized;
+    }
+    return true;
+}
+
+void SendConcurrentRequests(SubspawnTestClient (&clients)[SUBSPAWN_CONCURRENT_CLIENT_COUNT],
+    AppSpawnResult (&results)[SUBSPAWN_CONCURRENT_CLIENT_COUNT],
+    int (&transport)[SUBSPAWN_CONCURRENT_CLIENT_COUNT])
+{
+    constexpr size_t clientCount = SUBSPAWN_CONCURRENT_CLIENT_COUNT;
+    std::atomic<size_t> waiting{0};
+    std::atomic<bool> start{false};
+    std::thread workers[clientCount];
+    for (size_t i = 0; i < clientCount; ++i) {
+        workers[i] = std::thread([i, &clients, &waiting, &start, &results, &transport]() {
+            auto request = CreateSubspawnServiceRequest(SUBSPAWN_SERVICE_BUNDLE, SUBSPAWN_SERVICE_UID);
+            waiting.fetch_add(1, std::memory_order_release);
+            while (!start.load(std::memory_order_acquire)) {
+                std::this_thread::yield();
+            }
+            transport[i] = request == INVALID_REQ_HANDLE ? -1 :
+                AppSpawnClientSendMsg(clients[i].get(), request, &results[i]);
+        });
+    }
+    while (waiting.load(std::memory_order_acquire) != clientCount) {
+        std::this_thread::yield();
+    }
+    start.store(true, std::memory_order_release);
+    for (size_t i = 0; i < clientCount; ++i) {
+        workers[i].join();
+        if (clients[i]->socketId >= 0) {
+            close(clients[i]->socketId);
+        }
+        pthread_mutex_destroy(&clients[i]->mutex);
+    }
+}
+} // namespace
+
+/*
+ * @tc.name: SubspawnCreate_004
+ * @tc.desc: Concurrent CREATE clients reuse the same existing instance without creating duplicates.
+ * @tc.type: RELI
+ * @tc.require: issue2268
+ */
+HWTEST_F(AppSpawnServiceTest, SubspawnCreate_004, TestSize.Level2)
+{
+    AppSpawnClientHandle probe = nullptr;
+    ASSERT_EQ(AppSpawnClientInit(APPSPAWN_SERVER_NAME, &probe), 0);
+    const bool ready = ProbeServiceReady(probe);
+    AppSpawnClientDestroy(probe);
+    ASSERT_TRUE(ready);
+    ASSERT_TRUE(ActivateSubspawnCase(SubspawnServiceCase::MATCHING_INSTANCE));
+    constexpr size_t clientCount = SUBSPAWN_CONCURRENT_CLIENT_COUNT;
+    // Public Init returns a singleton; give each sender its own socket and mutex.
+    SubspawnTestClient clients[clientCount] = {
+        {nullptr, free}, {nullptr, free}, {nullptr, free}, {nullptr, free},
+        {nullptr, free}, {nullptr, free}, {nullptr, free}, {nullptr, free}};
+    ASSERT_TRUE(InitConcurrentClients(clients));
+    AppSpawnResult results[clientCount] = {};
+    int transport[clientCount] = {};
+    SendConcurrentRequests(clients, results, transport);
+    for (size_t i = 0; i < clientCount; ++i) {
+        EXPECT_EQ(transport[i], 0);
+        EXPECT_EQ(results[i].result, 0);
+        EXPECT_EQ(results[i].pid, SUBSPAWN_MATCHING_PID);
+    }
+    EXPECT_TRUE(SubspawnSetupSucceeded());
+}
+
+namespace {
+constexpr int CREDENTIAL_CHANGE_FAILED = 10;
+constexpr int UNTRUSTED_CONNECT_FAILED = 11;
+constexpr char UNTRUSTED_CONNECTION_ACCEPTED = 12;
+constexpr int UNTRUSTED_CONNECTION_TIMEOUT_MS = 3000;
+
+[[noreturn]] void ConnectUntrustedClient(uid_t uid, const sockaddr_un &address, socklen_t addressLength,
+    int (&report)[2])
+{
+    close(report[0]);
+    // These calls are intentionally not the setresuid/setresgid stubs used by spawning tests.
+    if (setregid(uid, uid) != 0 || setreuid(uid, uid) != 0) {
+        _exit(CREDENTIAL_CHANGE_FAILED);
+    }
+    const int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0 || connect(fd, reinterpret_cast<const sockaddr *>(&address), addressLength) != 0) {
+        _exit(UNTRUSTED_CONNECT_FAILED);
+    }
+    pollfd event = {fd, POLLIN | POLLHUP, 0};
+    const int ready = poll(&event, 1, UNTRUSTED_CONNECTION_TIMEOUT_MS);
+    char byte;
+    const ssize_t received = ready > 0 ? recv(fd, &byte, 1, MSG_DONTWAIT) : 1;
+    const bool rejected = ready > 0 && (received == 0 || (received < 0 && errno == ECONNRESET));
+    close(fd);
+    const char outcome = rejected ? 0 : UNTRUSTED_CONNECTION_ACCEPTED;
+    (void)write(report[1], &outcome, sizeof(outcome));
+    close(report[1]);
+    _exit(outcome);
+}
+} // namespace
+
+/*
+ * @tc.name: OnConnection_002
+ * @tc.desc: Real untrusted UID connections to an abstract socket are closed by production SO_PEERCRED checks.
+ * @tc.type: SECU
+ * @tc.require: issue2268
+ */
+HWTEST_F(AppSpawnServiceTest, OnConnection_002, TestSize.Level2)
+{
+    if (geteuid() != 0) {
+        GTEST_SKIP() << "Changing child credentials requires a root device test runner";
+    }
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (!g_abstractServerReady.load(std::memory_order_acquire) &&
+        std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::yield();
+    }
+    ASSERT_TRUE(g_abstractServerReady.load(std::memory_order_acquire));
+    sockaddr_un address = {};
+    address.sun_family = AF_UNIX;
+    const size_t length = strlen(g_abstractSocketName);
+    ASSERT_EQ(memcpy_s(address.sun_path + 1, sizeof(address.sun_path) - 1, g_abstractSocketName, length), EOK);
+    const socklen_t addressLength = offsetof(sockaddr_un, sun_path) + 1 + length;
+    for (uid_t uid : {2000U, SUBSPAWN_SERVICE_UID}) {
+        int report[2];
+        ASSERT_EQ(pipe(report), 0);
+        const pid_t child = fork();
+        if (child < 0) {
+            close(report[0]);
+            close(report[1]);
+            FAIL() << "Failed to fork credential connector";
+        }
+        if (child == 0) {
+            ConnectUntrustedClient(uid, address, addressLength, report);
+        }
+        close(report[1]);
+        pollfd event = {report[0], POLLIN | POLLHUP, 0};
+        const int readable = poll(&event, 1, 5000);
+        char outcome = -1;
+        const ssize_t received = readable > 0 ? read(report[0], &outcome, 1) : -1;
+        close(report[0]);
+        if (readable <= 0) {
+            kill(child, SIGKILL);
+        }
+        int status = 0;
+        pid_t waited;
+        do {
+            waited = waitpid(child, &status, 0);
+        } while (waited < 0 && errno == EINTR);
+        EXPECT_TRUE(waited == child || (waited < 0 && errno == ECHILD));
+        EXPECT_EQ(received, 1);
+        EXPECT_EQ(outcome, 0);
+    }
+    EXPECT_EQ(g_rejectedConnections.load(std::memory_order_acquire), 2);
+}
+
+/*
+ * @tc.name: SubspawnCreate_005
+ * @tc.desc: Eight concurrent first CREATE requests perform one fork; seven pending duplicates are rejected.
+ * @tc.type: RELI
+ * @tc.require: issue2268
+ */
+HWTEST_F(AppSpawnServiceTest, SubspawnCreate_005, TestSize.Level2)
+{
+    AppSpawnClientHandle probe = nullptr;
+    ASSERT_EQ(AppSpawnClientInit(APPSPAWN_SERVER_NAME, &probe), 0);
+    const bool ready = ProbeServiceReady(probe);
+    AppSpawnClientDestroy(probe);
+    ASSERT_TRUE(ready);
+    ASSERT_TRUE(ActivateSubspawnCase(SubspawnServiceCase::CONCURRENT_CREATE));
+    constexpr size_t clientCount = SUBSPAWN_CONCURRENT_CLIENT_COUNT;
+    // Public Init returns a singleton; give each sender its own socket and mutex.
+    SubspawnTestClient clients[clientCount] = {
+        {nullptr, free}, {nullptr, free}, {nullptr, free}, {nullptr, free},
+        {nullptr, free}, {nullptr, free}, {nullptr, free}, {nullptr, free}};
+    ASSERT_TRUE(InitConcurrentClients(clients));
+    AppSpawnResult results[clientCount] = {};
+    int transport[clientCount] = {};
+    SendConcurrentRequests(clients, results, transport);
+    int succeeded = 0;
+    int refused = 0;
+    for (size_t i = 0; i < clientCount; ++i) {
+        EXPECT_EQ(transport[i], 0);
+        if (results[i].result == 0) {
+            ++succeeded;
+            EXPECT_EQ(results[i].pid, SUBSPAWN_FAKE_CREATED_PID);
+        } else {
+            ++refused;
+            EXPECT_EQ(results[i].result, APPSPAWN_SUBSPAWN_INSTANCE_INVALID);
+            EXPECT_EQ(results[i].pid, 0);
+        }
+    }
+    EXPECT_TRUE(SubspawnSetupSucceeded());
+    EXPECT_EQ(succeeded, 1);
+    EXPECT_EQ(refused, 7);
+    EXPECT_EQ(SubspawnForkCalls(), 1);
+}
+
+/*
+ * @tc.name: SubspawnCreate_006
+ * @tc.desc: Empty, disabled and invalid CCM values reject CREATE before the pre-fork hook.
+ * @tc.type: FUNC
+ * @tc.require: issue2268
+ */
+HWTEST_F(AppSpawnServiceTest, SubspawnCreate_006, TestSize.Level2)
+{
+    AppSpawnClientHandle handle = nullptr;
+    ASSERT_EQ(AppSpawnClientInit(APPSPAWN_SERVER_NAME, &handle), 0);
+    std::unique_ptr<void, decltype(&AppSpawnClientDestroy)> client(handle, AppSpawnClientDestroy);
+    ASSERT_TRUE(ProbeServiceReady(client.get()));
+    ASSERT_TRUE(ActivateSubspawnCase(SubspawnServiceCase::MATCHING_INSTANCE));
+    for (const char *value : {"", "0", "true", "01", "2"}) {
+        SCOPED_TRACE(value);
+        ASSERT_EQ(SetParameter(SUBSPAWN_SUPPORT_PARAMETER, value), 0);
+        auto request = CreateSubspawnServiceRequest(SUBSPAWN_SERVICE_BUNDLE, SUBSPAWN_SERVICE_UID);
+        ASSERT_NE(request, INVALID_REQ_HANDLE);
+        AppSpawnResult result = {};
+        EXPECT_EQ(AppSpawnClientSendMsg(client.get(), request, &result), 0);
+        EXPECT_EQ(result.result, APPSPAWN_SUBSPAWN_INSTANCE_INVALID);
+        EXPECT_EQ(result.pid, 0);
+        EXPECT_FALSE(SubspawnSetupSucceeded());
+        EXPECT_EQ(SubspawnForkCalls(), 0);
+    }
+    ASSERT_EQ(SetParameter(SUBSPAWN_SUPPORT_PARAMETER, "1"), 0);
+    auto request = CreateSubspawnServiceRequest(SUBSPAWN_SERVICE_BUNDLE, SUBSPAWN_SERVICE_UID);
+    ASSERT_NE(request, INVALID_REQ_HANDLE);
+    AppSpawnResult result = {};
+    EXPECT_EQ(AppSpawnClientSendMsg(client.get(), request, &result), 0);
+    EXPECT_EQ(result.result, 0);
+    EXPECT_EQ(result.pid, SUBSPAWN_MATCHING_PID);
+    EXPECT_TRUE(SubspawnSetupSucceeded());
+}
+
 }  // namespace OHOS

@@ -17,6 +17,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
+#include <string>
 #include <sys/signalfd.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -68,6 +70,7 @@ int SendPipeMsgToChild(AppSpawnMgr *mgr, pid_t childPid, AppSpawnPipeMsg *pipeMs
 void CleanupPreforkChild(AppSpawnMgr *mgr, pid_t childPid);
 int TransferPreforkFdToForkCtx(AppSpawnMgr *mgr, pid_t childPid, AppSpawningCtx *property);
 int AppSpawnColdStartApp(struct AppSpawnContent *content, AppSpawnClient *client);
+AppSpawnedProcess *InitSpawnedProcessInfo(AppSpawningCtx *property);
 }
 
 namespace OHOS {
@@ -2725,7 +2728,7 @@ HWTEST_F(AppSpawnAppMgrTest, ProcessAppSpawnDumpMsg_PtyName_001, TestSize.Level0
     ASSERT_NE(mgr, nullptr);
 
     // Create a temp file to use as the pty-name target
-    char ptyPath[] = "/tmp/appspawn_pty_test_XXXXXX";
+    char ptyPath[] = APPSPAWN_BASE_DIR "/appspawn_pty_test_XXXXXX";
     int fd = mkstemp(ptyPath);
     ASSERT_GE(fd, 0);
     close(fd);
@@ -2790,4 +2793,5 @@ HWTEST_F(AppSpawnAppMgrTest, DumpExtData_BothCases_001, TestSize.Level0)
     extData.dumpNode = nullptr;
     EXPECT_EQ(DumpExtData(&extData.node, nullptr), 0);
 }
+
 }  // namespace OHOS

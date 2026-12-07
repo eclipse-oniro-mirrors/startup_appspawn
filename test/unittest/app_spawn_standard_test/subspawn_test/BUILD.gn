@@ -18,8 +18,14 @@ import("//build/test.gni")
 if (!defined(ohos_lite)) {
   ohos_unittest("AppSpawn_Subspawn_ut") {
     module_out_path = "appspawn/appspawn"
-    cflags = [ "-Dprivate=public" ]
+    cflags = [
+      "-Dprivate=public",
+      "-Dmain=TestAppSpawnMain",
+    ]
     ldflags = [
+      "-Wl,--wrap=waitpid",
+      "-Wl,--wrap=SetresuidStub",
+      "-Wl,--wrap=SetresgidStub",
       "-Wl,--wrap=socket",
       "-Wl,--wrap=getsockname",
       "-Wl,--wrap=bind",
@@ -49,6 +55,17 @@ if (!defined(ohos_lite)) {
       "-Wl,--wrap=malloc",
       "-Wl,--wrap=dlns_get",
       "-Wl,--wrap=dlopen_ns",
+      "-Wl,--wrap=SetSelfTokenID",
+      "-Wl,--wrap=InitCommonEnv",
+      "-Wl,--wrap=getenv",
+      "-Wl,--wrap=unsetenv",
+      "-Wl,--wrap=signal",
+      "-Wl,--wrap=SubspawnEarlyParse",
+      "-Wl,--wrap=StartSpawnService",
+      "-Wl,--wrap=SubspawnGetStartResult",
+      "-Wl,--wrap=SubspawnNotifyReady",
+      "-Wl,--wrap=SubspawnSetProcessName",
+      "-Wl,--wrap=AppSpawnDestroyContent",
     ]
     if (appspawn_unittest_coverage) {
       cflags += [ "--coverage" ]
@@ -140,20 +157,19 @@ if (!defined(ohos_lite)) {
       "${appspawn_path}/modules/common/appspawn_begetctl.c",
       "${appspawn_path}/modules/common/appspawn_cgroup.c",
       "${appspawn_path}/modules/common/appspawn_common.c",
-      "${appspawn_path}/modules/common/spawn_primitives.c",
       "${appspawn_path}/modules/common/appspawn_dfx_dump.cpp",
       "${appspawn_path}/modules/common/appspawn_encaps.c",
       "${appspawn_path}/modules/common/appspawn_namespace.c",
       "${appspawn_path}/modules/common/appspawn_silk.c",
+      "${appspawn_path}/modules/common/spawn_primitives.c",
       "${appspawn_path}/modules/nweb_adapter/nwebspawn_adapter.cpp",
     ]
     sources += [ "${appspawn_path}/standard/spawn_policy.c" ]
     sources += appspawn_sandbox_src
 
     # subspawn target code
-    sources += [
-      "${appspawn_path}/modules/subspawn_adapter/subspawn_preload.c",
-    ]
+    sources +=
+        [ "${appspawn_path}/modules/subspawn_adapter/subspawn_preload.c" ]
 
     # add stub
     sources += [
@@ -164,9 +180,11 @@ if (!defined(ohos_lite)) {
 
     # add test
     sources += [
+      "${appspawn_path}/standard/appspawn_main.c",
       "${appspawn_path}/test/unittest/app_spawn_standard_test/subspawn_test/subspawn_adapter_test.cpp",
       "${appspawn_path}/test/unittest/app_spawn_standard_test/subspawn_test/subspawn_preload_test.cpp",
       "${appspawn_path}/test/unittest/app_spawn_test_helper.cpp",
+      "subspawn_main_test.cpp",
     ]
 
     configs = [ "${appspawn_path}:appspawn_config" ]

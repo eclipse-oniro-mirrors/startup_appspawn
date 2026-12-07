@@ -36,6 +36,7 @@ struct PreloadMock {
     std::vector<std::string> modules;
     std::vector<std::string> paths;
     std::vector<std::string> namespaces;
+    std::vector<std::string> createdModules;
     std::vector<std::string> libraries;
     std::vector<int> loadFlags;
     std::vector<bool> systemAppFlags;
@@ -75,6 +76,11 @@ public:
 void ResetSubspawnPreloadMock()
 {
     g_preloadMock = PreloadMock();
+}
+
+void SetSubspawnLibraryLoadFailureForTest(bool fail)
+{
+    g_preloadMock.loadFail = fail;
 }
 
 bool GetSubspawnPreloadSystemAppForTest()
@@ -169,6 +175,42 @@ HWTEST_F(SubspawnPreloadTest, NapiRejectsRegistrationFailure, TestSize.Level0)
     g_preloadMock.registered = false;
     EXPECT_EQ(SubspawnSetAppLibPath("sample", paths.get(), false), APPSPAWN_SUBSPAWN_PRELOAD_FAILED);
     EXPECT_EQ(g_preloadMock.modules.size(), 1U);
+    EXPECT_TRUE(g_preloadMock.createdModules.empty());
+}
+
+/*
+ * @tc.name: SubspawnSetAppLibPath_001
+ * @tc.desc: Reject missing module names and path arrays before registering any namespace.
+ * @tc.type: SECU
+ * @tc.require: issue2268
+ */
+HWTEST_F(SubspawnPreloadTest, SubspawnSetAppLibPath_001, TestSize.Level2)
+{
+    JsonPtr paths(cJSON_Parse("[\"/lib\"]"), cJSON_Delete);
+    ASSERT_NE(paths, nullptr);
+    EXPECT_EQ(SubspawnSetAppLibPath(nullptr, paths.get(), false), APPSPAWN_SUBSPAWN_PRELOAD_FAILED);
+    EXPECT_EQ(SubspawnSetAppLibPath("", paths.get(), false), APPSPAWN_SUBSPAWN_PRELOAD_FAILED);
+    EXPECT_EQ(SubspawnSetAppLibPath("sample", nullptr, false), APPSPAWN_SUBSPAWN_PRELOAD_FAILED);
+    EXPECT_TRUE(g_preloadMock.modules.empty());
+    EXPECT_TRUE(g_preloadMock.createdModules.empty());
+}
+
+/*
+ * @tc.name: SubspawnSetAppLibPath_002
+ * @tc.desc: Empty paths must not register or mark a namespace as created.
+ * @tc.type: SECU
+ * @tc.require: issue2268
+ */
+HWTEST_F(SubspawnPreloadTest, SubspawnSetAppLibPath_002, TestSize.Level2)
+{
+    for (const char *json : {"[]", "[\"\"]", "[\"\",\"\"]"}) {
+        SCOPED_TRACE(json);
+        JsonPtr paths(cJSON_Parse(json), cJSON_Delete);
+        ASSERT_NE(paths, nullptr);
+        EXPECT_EQ(SubspawnSetAppLibPath("sample", paths.get(), true), APPSPAWN_SUBSPAWN_PRELOAD_FAILED);
+    }
+    EXPECT_TRUE(g_preloadMock.modules.empty());
+    EXPECT_TRUE(g_preloadMock.createdModules.empty());
 }
 
 #ifdef __MUSL__

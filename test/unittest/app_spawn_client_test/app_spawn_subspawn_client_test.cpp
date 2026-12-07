@@ -21,6 +21,8 @@
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
+#include <fcntl.h>
+#include <future>
 #include <memory>
 #include <string>
 #include <sys/socket.h>
@@ -292,7 +294,7 @@ HWTEST_F(AppSpawnSubspawnClientTest, AppSpawnClientInitSubspawn_004, TestSize.Le
 
 /**
  * @tc.name: AppSpawnClientInitSubspawn_005
- * @tc.desc: Clients with identical or different UIDs have independent lifetimes and timeout state.
+ * @tc.desc: Identical paths share a client until the last release; other paths remain independent.
  * @tc.type: FUNC
  */
 HWTEST_F(AppSpawnSubspawnClientTest, AppSpawnClientInitSubspawn_005, TestSize.Level1)
@@ -306,7 +308,7 @@ HWTEST_F(AppSpawnSubspawnClientTest, AppSpawnClientInitSubspawn_005, TestSize.Le
         ASSERT_EQ(ret, 0);
         ASSERT_NE(handle, nullptr);
     }
-    EXPECT_NE(clients[0].get(), clients[1].get());
+    EXPECT_EQ(clients[0].get(), clients[1].get());
     EXPECT_NE(clients[1].get(), clients[2].get());
     auto *third = static_cast<AppSpawnReqMsgMgr *>(clients[2].get());
     uint32_t thirdTimeout = third->timeout;
@@ -315,7 +317,8 @@ HWTEST_F(AppSpawnSubspawnClientTest, AppSpawnClientInitSubspawn_005, TestSize.Le
     ClientPtr standardClient(standardHandle, &AppSpawnClientDestroy);
     ASSERT_EQ(ret, 0);
     ASSERT_NE(standardClient, nullptr);
-    static_cast<AppSpawnReqMsgMgr *>(clients[1].get())->timeout = APPSPAWN_CLIENT_TIMEOUT_MAX;
+    static_cast<AppSpawnReqMsgMgr *>(clients[0].get())->timeout = APPSPAWN_CLIENT_TIMEOUT_MAX;
+    EXPECT_EQ(static_cast<AppSpawnReqMsgMgr *>(clients[1].get())->timeout, APPSPAWN_CLIENT_TIMEOUT_MAX);
     clients[0].reset();
     EXPECT_EQ(static_cast<AppSpawnReqMsgMgr *>(clients[1].get())->timeout, APPSPAWN_CLIENT_TIMEOUT_MAX);
     EXPECT_EQ(third->timeout, thirdTimeout);
@@ -324,6 +327,82 @@ HWTEST_F(AppSpawnSubspawnClientTest, AppSpawnClientInitSubspawn_005, TestSize.Le
     AppSpawnClientHandle cachedHandle = nullptr;
     EXPECT_EQ(AppSpawnClientInit(APPSPAWN_SERVER_NAME, &cachedHandle), 0);
     EXPECT_EQ(cachedHandle, standardClient.get());
+}
+
+/**
+ * @tc.name: AppSpawnClientInitSubspawn_006
+ * @tc.desc: Both initialization entry points share ownership and final release closes the socket.
+ * @tc.type: RELI
+ */
+HWTEST_F(AppSpawnSubspawnClientTest, AppSpawnClientInitSubspawn_006, TestSize.Level1)
+{
+    std::string path = std::string(TEST_SUBSPAWN_SOCKET_PREFIX) + "100";
+    AppSpawnClientHandle first = nullptr;
+    ASSERT_EQ(AppSpawnClientInitSubspawn(path.c_str(), &first), 0);
+    ClientPtr firstClient(first, &AppSpawnClientDestroy);
+    AppSpawnClientHandle second = nullptr;
+    ASSERT_EQ(AppSpawnClientInit(path.c_str(), &second), 0);
+    ClientPtr secondClient(second, &AppSpawnClientDestroy);
+    ASSERT_EQ(first, second);
+    int socketFd = socket(AF_UNIX, SOCK_STREAM, 0);
+    ASSERT_GE(socketFd, 0);
+    static_cast<AppSpawnReqMsgMgr *>(first)->socketId = socketFd;
+    firstClient.reset();
+    EXPECT_NE(fcntl(socketFd, F_GETFD), -1);
+    secondClient.reset();
+    errno = 0;
+    EXPECT_EQ(fcntl(socketFd, F_GETFD), -1);
+    EXPECT_EQ(errno, EBADF);
+
+    AppSpawnClientHandle recreated = nullptr;
+    ASSERT_EQ(AppSpawnClientInitSubspawn(path.c_str(), &recreated), 0);
+    ClientPtr recreatedClient(recreated, &AppSpawnClientDestroy);
+    EXPECT_EQ(static_cast<AppSpawnReqMsgMgr *>(recreated)->socketId, -1);
+}
+
+/**
+ * @tc.name: AppSpawnClientInitSubspawn_007
+ * @tc.desc: Concurrent initialization and release preserve a retained client for the same path.
+ * @tc.type: RELI
+ */
+HWTEST_F(AppSpawnSubspawnClientTest, AppSpawnClientInitSubspawn_007, TestSize.Level2)
+{
+    std::string path = std::string(TEST_SUBSPAWN_SOCKET_PREFIX) + "100";
+    std::promise<void> start;
+    std::shared_future<void> ready = start.get_future().share();
+    std::vector<std::future<AppSpawnClientHandle>> results;
+    constexpr size_t clientCount = 8;
+    for (size_t index = 0; index < clientCount; index++) {
+        results.emplace_back(std::async(std::launch::async, [path, ready]() {
+            ready.wait();
+            AppSpawnClientHandle handle = nullptr;
+            EXPECT_EQ(AppSpawnClientInitSubspawn(path.c_str(), &handle), 0);
+            return handle;
+        }));
+    }
+    start.set_value();
+    std::vector<ClientPtr> clients;
+    for (auto &result : results) {
+        clients.emplace_back(result.get(), &AppSpawnClientDestroy);
+        ASSERT_NE(clients.back(), nullptr);
+        EXPECT_EQ(clients.back().get(), clients.front().get());
+    }
+    AppSpawnClientHandle retained = clients.front().get();
+    std::vector<std::future<void>> releases;
+    for (size_t index = 1; index < clients.size(); index++) {
+        releases.emplace_back(std::async(std::launch::async,
+            [client = std::move(clients[index]), path, retained]() mutable {
+            client.reset();
+            AppSpawnClientHandle handle = nullptr;
+            EXPECT_EQ(AppSpawnClientInitSubspawn(path.c_str(), &handle), 0);
+            ClientPtr acquired(handle, &AppSpawnClientDestroy);
+            EXPECT_EQ(handle, retained);
+        }));
+    }
+    for (auto &release : releases) {
+        release.get();
+    }
+    EXPECT_STREQ(static_cast<AppSpawnReqMsgMgr *>(retained)->socketName, path.c_str());
 }
 
 /**
@@ -365,6 +444,10 @@ HWTEST_F(AppSpawnSubspawnClientTest, AppSpawnClientSendMsg_001, TestSize.Level1)
     server.Start([](TestConnection *connection, const uint8_t *buffer, uint32_t bufferLen) {
         connection->SendResponse(reinterpret_cast<AppSpawnMsg *>(const_cast<uint8_t *>(buffer)), 0, RESPONSE_PID);
     });
+    AppSpawnClientHandle sharedHandle = nullptr;
+    ASSERT_EQ(AppSpawnClientInitSubspawn(path.c_str(), &sharedHandle), 0);
+    ClientPtr sharedClient(sharedHandle, &AppSpawnClientDestroy);
+    EXPECT_EQ(sharedClient.get(), client.get());
     g_captureConnect = true;
     g_redirectConnect = true;
     for (int index = 0; index < 2; index++) {
@@ -372,11 +455,14 @@ HWTEST_F(AppSpawnSubspawnClientTest, AppSpawnClientSendMsg_001, TestSize.Level1)
         ret = AppSpawnReqMsgCreate(MSG_DUMP, "subspawn-client-ut", &request);
         EXPECT_EQ(ret, 0);
         AppSpawnResult result = {};
-        EXPECT_EQ(AppSpawnClientSendMsg(client.get(), request, &result), 0);
+        EXPECT_EQ(AppSpawnClientSendMsg(index == 0 ? client.get() : sharedClient.get(), request, &result), 0);
         EXPECT_EQ(result.result, 0);
         EXPECT_EQ(result.pid, RESPONSE_PID);
+        if (index == 0) {
+            client.reset();
+        }
     }
-    client.reset();
+    sharedClient.reset();
     server.Stop();
     ASSERT_EQ(g_connectedPaths.size(), 1u);
     EXPECT_EQ(g_connectedPaths[0], path);

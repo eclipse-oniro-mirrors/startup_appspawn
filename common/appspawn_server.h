@@ -136,7 +136,6 @@ int AppSpawnProcessMsg(AppSpawnContent *content, AppSpawnClient *client, pid_t *
 void ProcessExit(int code);
 int AppSpawnChild(AppSpawnContent *content, AppSpawnClient *client);
 enum {
-    SUBSPAWN_MAX_PRELOAD_LENGTH = 8 * 1024,
     SUBSPAWN_SOCKET_NAME_LENGTH = 108,
 };
 

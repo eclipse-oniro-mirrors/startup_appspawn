@@ -80,7 +80,9 @@ typedef struct TagAppSpawnReqMsgMgr {
     uint32_t msgNextId;
     int socketId;
     pthread_mutex_t mutex;
-    char socketName[APP_SUBSPAWN_SOCKET_NAME_LEN]; // Absolute path for independent subspawn clients
+    char socketName[APP_SUBSPAWN_SOCKET_NAME_LEN]; // Cache key for shared subspawn clients
+    struct ListNode node;
+    uint32_t refCount; // Subspawn references, protected by g_mutex
     AppSpawnMsgBlock recvBlock;  // 消息接收缓存
 } AppSpawnReqMsgMgr;
 

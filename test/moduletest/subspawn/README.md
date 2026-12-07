@@ -1,6 +1,6 @@
 # subspawn 手动模块测试
 
-AppSpawnTest 使用 JSON 构造 CREATE、FORK、SHUTDOWN 请求。以下用例需要在设备上手动执行，不会由 AppSpawnModuleTest 自动运行。
+AppSpawnTest 使用 JSON 构造 CREATE、FORK 请求。以下用例需要在设备上手动执行，不会由 AppSpawnModuleTest 自动运行。
 
 ## 准备
 
@@ -12,16 +12,16 @@ AppSpawnTest 使用 JSON 构造 CREATE、FORK、SHUTDOWN 请求。以下用例�
 
 目标为 //base/startup/appspawn/test/moduletest:AppSpawnTest。其余产品使用对应的产品名和 ABI。
 
-将 AppSpawnTest 和本目录的四份 JSON 推送到设备测试目录，并赋予程序执行权限。设备上的 appspawn、subspawn、客户端库及相关模块应为匹配版本。
+将 AppSpawnTest 和本目录的三份 JSON 推送到设备测试目录，并赋予程序执行权限。设备上的 appspawn、subspawn、客户端库及相关模块应为匹配版本。
 
-四份 JSON 使用同一组示例应用身份，运行前统一替换：
+三份 JSON 使用同一组示例应用身份，运行前统一替换：
 
 - process-name、bundle-info 中的包名和应用索引；
 - dac-info 中的 UID、GID 和附加组；app-uid 缺省使用 uid；
 - access-token.accessTokenIdEx，使用完整 token 值。
 - FORK 的 `ParentUid` 扩展字段，填写同一实例所用的 UID。
 
-请求身份应与目标设备当前应用记录一致。调用进程还须满足服务端连接鉴权和 SELinux 权限，JSON 中的 UID 不代表调用者身份。SHUTDOWN 只接受 SO_PEERCRED 确认的 root 或 foundation 调用者，开发者 shell 与其余连接白名单用户会被拒绝。当前工具通过 cJSON double 读取 token，不能精确表示的数值需要先解决转换精度。
+请求身份应与目标设备当前应用记录一致。调用进程还须满足服务端连接鉴权和 SELinux 权限，JSON 中的 UID 不代表调用者身份。当前工具通过 cJSON double 读取 token，不能精确表示的数值需要先解决转换精度。
 
 ## 执行
 
@@ -43,13 +43,9 @@ CREATE 成功后，state.json 保存实例 PID 和 socket 路径。若已有相�
 
 FORK 用例包含 APP_FLAGS_CHILDPROCESS。该命令验证请求和子进程创建；AppSpawnTest 不会在 AbilityManagerService 中创建 ChildProcessRecord，完整业务入口需经 AbilityManagerService 子进程接口验证。
 
-关闭实例：
+清理测试实例时，由具有权限的测试进程执行 `kill -KILL <state.json 中本次 CREATE 返回的实例 PID>`，随后检查进程、socket 和 cgroup 已回收。服务不再提供关闭实例的专用消息。
 
-~~~sh
-./AppSpawnTest --mode subspawn --once --file subspawn_shutdown.json --state state.json
-~~~
-
-SHUTDOWN 发给主 appspawn，工具根据 state.json 自动附加 SubspawnPid。主 appspawn 通过 `KillAndWaitStatus(pid, SIGTERM, ...)` 等待实例退出，等待失败则返回错误。成功后仍需验证业务子进程、socket 和 cgroup 的实际清理结果。
+CREATE 的预加载 JSON 不再设置独立的 8 KiB 上限，仍受通用消息和扩展字段长度限制。同一 UID + bundleName 的创建失败不再触发累计三次熔断。
 
 验证非法预加载 JSON 时，应先关闭该应用的已有实例，避免复用绕过预加载：
 
@@ -84,7 +80,7 @@ SHUTDOWN 发给主 appspawn，工具根据 state.json 自动附加 SubspawnPid�
 | --- | --- |
 | `Subspawn_Mst_Create_001` | 实例进程存活、socket 属主正确，同一应用再次 CREATE 返回相同 PID |
 | `Subspawn_Mst_Fork_001` | 连接实例 socket 发起 FORK，检查成功响应及独立的业务 PID，关闭实例后检查业务进程回收 |
-| `Subspawn_Mst_Shutdown_001` | 经主 appspawn 关闭实例；实例进程退出且 socket 被清理 |
+| `Subspawn_Mst_Cleanup_001` | 终止实例；原有死亡处理链路回收实例进程与 socket |
 
 运行前提：
 
