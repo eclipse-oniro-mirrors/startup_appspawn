@@ -41,10 +41,10 @@ APPSPAWN_STATIC int AsanSpawnInitSpawningEnv(AppSpawnMgr *content, AppSpawningCt
 }
 #endif
 
-#if defined(__aarch64__)
-#define ASAN_LIB_DIR "/system/lib64"
-#else
+#if defined(__arm__)
 #define ASAN_LIB_DIR "/system/lib"
+#else
+#define ASAN_LIB_DIR "/system/lib64"
 #endif
 
 using namespace testing;
