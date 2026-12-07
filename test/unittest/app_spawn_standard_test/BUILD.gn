@@ -111,6 +111,7 @@ if (!defined(ohos_lite)) {
       "${appspawn_path}/modules/common/spawn_primitives.c",
       "${appspawn_path}/modules/common/appspawn_dfx_dump.cpp",
       "${appspawn_path}/modules/common/appspawn_namespace.c",
+      "${appspawn_path}/modules/common/appspawn_oom.c",
       "${appspawn_path}/modules/common/appspawn_silk.c",
       "${appspawn_path}/modules/nweb_adapter/nwebspawn_adapter.cpp",
     ]
@@ -435,6 +436,7 @@ group("appspawn_standard_tests") {
     "app_spawn_cgroup_test:AppSpawn_CGroup_Test",
     "app_spawn_kill_reason_test:AppSpawn_KillReason_Test",
     "app_spawn_appuid_test:AppSpawn_AppUid_Test",
+    "app_spawn_oom_test:AppSpawn_Oom_Test",
     "app_spawn_appenv_test:AppSpawn_Appenv_Test",
     "app_spawn_raceguard_test:AppSpawn_RaceGuard_Test",
   ]
