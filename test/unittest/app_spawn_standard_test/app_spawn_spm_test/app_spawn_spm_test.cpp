@@ -26,6 +26,7 @@
 #include "tlv_builder.h"
 #include "spm_func_mock.h"
 #include "test_data_factory.h"
+#include <cerrno>
 #include <cstring>
 #include <cstdlib>
 
@@ -41,7 +42,6 @@ constexpr uint32_t CUSTOM_SANDBOX_APPUID = 20010052;
 // Duplicate the file-local RefcountContext struct from spm.c for test access
 typedef struct {
     uint64_t accessTokenIdEx;
-    uint32_t uid;
     uint32_t appUid;
     uint32_t spmHighToken;
     uint32_t spmLowToken;
@@ -52,8 +52,8 @@ typedef struct {
 extern "C" {
 APPSPAWN_STATIC uint32_t RunModeToSpawnId(uint32_t runMode);
 APPSPAWN_STATIC int ValidateSpmDataConsistency(const SpmData *spmData,
-    uint64_t accessTokenIdEx, uint32_t uidFromMsg, const AppSpawnMgr *mgr,
-    const AppSpawningCtx *ctx);
+    uint64_t accessTokenIdEx, uint32_t appUidFromMsg,
+    const AppSpawnMgr *mgr, const AppSpawningCtx *ctx);
 APPSPAWN_STATIC int CollectDacInfoFromSPM(const AppSpawnMgr *mgr, const AppSpawningCtx *ctx,
     const AppSpawnMsgNode *oldMsg, const SpmData *spmData, ListNode *head);
 APPSPAWN_STATIC int CollectPermissionFromSPM(const AppSpawnMgr *mgr, const SpmData *spmData, ListNode *head);
@@ -229,7 +229,6 @@ HWTEST_F(AppSpawnSpmTest, App_Spawn_Spm_IncRefCountsForContext_001, TestSize.Lev
 
     RefcountContext refCtx = {};
     refCtx.accessTokenIdEx = ((uint64_t)0x12345678 << 32) | 12345678u;
-    refCtx.uid = CUSTOM_SANDBOX_UID;
     refCtx.appUid = CUSTOM_SANDBOX_APPUID;
 
     EXPECT_CALL(*mock_, SpmIncTokenidRefCnt(12345678u, _)).WillOnce(Return(0));
@@ -237,7 +236,7 @@ HWTEST_F(AppSpawnSpmTest, App_Spawn_Spm_IncRefCountsForContext_001, TestSize.Lev
 
     int ret = IncreaseRefCounts(ctx, &refCtx);
     EXPECT_EQ(ret, 0);
-    EXPECT_EQ(ctx->spmRefAdded, SPM_REF_TOKENID | SPM_REF_UID);
+    EXPECT_EQ(ctx->spmRefAdded, SPM_REF_TOKENID | SPM_REF_APPUID);
 
     TestDataFactory::FreeAppSpawnMgr(mgr);
     TestDataFactory::FreeSpawningCtx(ctx);
@@ -255,7 +254,6 @@ HWTEST_F(AppSpawnSpmTest, App_Spawn_Spm_IncRefCountsForContext_002, TestSize.Lev
 
     RefcountContext refCtx = {};
     refCtx.accessTokenIdEx = 12345678u;
-    refCtx.uid = CUSTOM_SANDBOX_UID;
     refCtx.appUid = CUSTOM_SANDBOX_APPUID;
 
     EXPECT_CALL(*mock_, SpmIncTokenidRefCnt(_, _)).WillOnce(Return(-1));
@@ -281,7 +279,6 @@ HWTEST_F(AppSpawnSpmTest, App_Spawn_Spm_IncRefCountsForContext_003, TestSize.Lev
 
     RefcountContext refCtx = {};
     refCtx.accessTokenIdEx = 12345678u;
-    refCtx.uid = CUSTOM_SANDBOX_UID;
     refCtx.appUid = CUSTOM_SANDBOX_APPUID;
 
     EXPECT_CALL(*mock_, SpmIncTokenidRefCnt(_, _)).WillOnce(Return(0));
@@ -306,7 +303,6 @@ HWTEST_F(AppSpawnSpmTest, App_Spawn_Spm_ValidateAppUidRefCount_001, TestSize.Lev
     ASSERT_NE(ctx, nullptr);
 
     RefcountContext refCtx = {};
-    refCtx.uid = CUSTOM_SANDBOX_UID;
     refCtx.appUid = CUSTOM_SANDBOX_APPUID;
     refCtx.spmAppUid = 2000;  // mismatch, but normal mode skips SpmGetUidRefCnt
 
@@ -329,7 +325,6 @@ HWTEST_F(AppSpawnSpmTest, App_Spawn_Spm_ValidateAppUidRefCount_002, TestSize.Lev
     ASSERT_NE(ctx, nullptr);
 
     RefcountContext refCtx = {};
-    refCtx.uid = CUSTOM_SANDBOX_UID;
     refCtx.appUid = CUSTOM_SANDBOX_APPUID;
     refCtx.spmAppUid = 0;  // spmAppUid==0 -> skip check
 
@@ -359,7 +354,6 @@ HWTEST_F(AppSpawnSpmTest, App_Spawn_Spm_ValidateAppUidRefCount_003, TestSize.Lev
         .WillOnce(Return(1));
 
     RefcountContext refCtx = {};
-    refCtx.uid = CUSTOM_SANDBOX_UID;
     refCtx.appUid = CUSTOM_SANDBOX_APPUID;
     refCtx.spmAppUid = CUSTOM_SANDBOX_APPUID;  // appUid match -> skip check
 
@@ -383,7 +377,7 @@ HWTEST_F(AppSpawnSpmTest, App_Spawn_Spm_OnSpawnAbortUpdateRefCount_001, TestSize
 
     AppSpawningCtx *ctx = TestDataFactory::CreateMockSpawningCtx();
     ASSERT_NE(ctx, nullptr);
-    ctx->spmRefAdded = SPM_REF_TOKENID | SPM_REF_UID;
+    ctx->spmRefAdded = SPM_REF_TOKENID | SPM_REF_APPUID;
 
     uint64_t tokenIdEx = ((uint64_t)0x12345678 << 32) | 12345678u;
     AppSpawnMsgNode *msg = BuildMessageWithTokenAndDac(tokenIdEx, 1000);
@@ -425,7 +419,7 @@ HWTEST_F(AppSpawnSpmTest, App_Spawn_Spm_OnAppExitUpdateRefCount_001, TestSize.Le
     appInfo.appUid = CUSTOM_SANDBOX_APPUID;
     appInfo.pid = 12345;
     appInfo.tokenid = 12345678u;
-    appInfo.spmRefAdded = SPM_REF_TOKENID | SPM_REF_UID;
+    appInfo.spmRefAdded = SPM_REF_TOKENID | SPM_REF_APPUID;
 
     EXPECT_CALL(*mock_, SpmDecTokenidRefCnt(_, _)).WillOnce(Return(0));
     EXPECT_CALL(*mock_, SpmDecUidRefCnt(CUSTOM_SANDBOX_APPUID, _)).WillOnce(Return(0));
@@ -453,7 +447,7 @@ HWTEST_F(AppSpawnSpmTest, App_Spawn_Spm_ValidateSpmDataConsistency_001, TestSize
 
     uint64_t accessTokenIdEx = ((uint64_t)0xABCD0001 << 32) | 12345u;
 
-    // Matching token attributes and process UID pass the consistency check for a normal process.
+    // Compare the application identity for normal processes.
     int ret = ValidateSpmDataConsistency(spmData, accessTokenIdEx, 1000, mgr, ctx);
     EXPECT_EQ(ret, 0);
 
@@ -488,7 +482,7 @@ HWTEST_F(AppSpawnSpmTest, App_Spawn_Spm_ValidateSpmDataConsistency_002, TestSize
 }
 
 // ============================================================================
-// 1.15 ValidateSpmDataConsistency — UID matches for normal process
+// 1.15 ValidateSpmDataConsistency — appUid matches for normal process
 // ============================================================================
 HWTEST_F(AppSpawnSpmTest, App_Spawn_Spm_ValidateSpmDataConsistency_003, TestSize.Level1)
 {
@@ -512,12 +506,12 @@ HWTEST_F(AppSpawnSpmTest, App_Spawn_Spm_ValidateSpmDataConsistency_003, TestSize
 }
 
 // ============================================================================
-// 1.16 ValidateSpmDataConsistency — UID mismatch for normal process
+// 1.16 ValidateSpmDataConsistency — appUid mismatch for normal process
 // ============================================================================
 HWTEST_F(AppSpawnSpmTest, App_Spawn_Spm_ValidateSpmDataConsistency_004, TestSize.Level1)
 {
     SpmData *spmData = TestDataFactory::CreateMockSpmData(
-        {.tokenid = 12345, .tokenidAttr = 0xABCD0001, .uid = 2000, .apl = APL_NORMAL});
+        {.tokenid = 12345, .tokenidAttr = 0xABCD0001, .uid = 1000, .appUid = CUSTOM_SANDBOX_APPUID, .apl = APL_NORMAL});
     ASSERT_NE(spmData, nullptr);
 
     AppSpawnMgr *mgr = TestDataFactory::CreateMockAppSpawnMgr(MODE_FOR_APP_SPAWN);
@@ -527,9 +521,42 @@ HWTEST_F(AppSpawnSpmTest, App_Spawn_Spm_ValidateSpmDataConsistency_004, TestSize
 
     uint64_t accessTokenIdEx = ((uint64_t)0xABCD0001 << 32) | 12345u;
 
-    // Normal process: uidFromMsg=1000 != spmData->uid=2000 => MISMATCH
+    // Compare the application identity for normal processes.
     int ret = ValidateSpmDataConsistency(spmData, accessTokenIdEx, 1000, mgr, ctx);
     EXPECT_EQ(ret, SPM_ERROR_UID_MISMATCH);
+
+    TestDataFactory::FreeSpmData(spmData);
+    TestDataFactory::FreeAppSpawnMgr(mgr);
+    TestDataFactory::FreeSpawningCtx(ctx);
+}
+
+// ============================================================================
+// 1.16.1 ValidateSpmDataConsistency — uid differs but appUid matches: pass
+// ============================================================================
+/**
+ * @tc.name: App_Spawn_Spm_ValidateSpmDataConsistency_005
+ * @tc.desc: 普通进程 uid 与 SPM 不一致但 appUid 一致时校验通过（判据锚定 appUid）
+ * @tc.type: FUNC
+ * @tc.level: Level1
+ */
+HWTEST_F(AppSpawnSpmTest, App_Spawn_Spm_ValidateSpmDataConsistency_005, TestSize.Level1)
+{
+    // spmData: uid=2000, appUid=20010052（两者不同，锁定判据只看 appUid）
+    SpmData *spmData = TestDataFactory::CreateMockSpmData(
+        {.tokenid = 12345, .tokenidAttr = 0xABCD0001, .uid = 2000, .appUid = 20010052, .apl = APL_NORMAL});
+    ASSERT_NE(spmData, nullptr);
+
+    AppSpawnMgr *mgr = TestDataFactory::CreateMockAppSpawnMgr(MODE_FOR_APP_SPAWN);
+    AppSpawningCtx *ctx = TestDataFactory::CreateMockSpawningCtx();
+    ASSERT_NE(mgr, nullptr);
+    ASSERT_NE(ctx, nullptr);
+
+    uint64_t accessTokenIdEx = ((uint64_t)0xABCD0001 << 32) | 12345u;
+
+    // 报文进程 uid(1000) != spmData->uid(2000)：旧 uid 判据会拒绝；
+    // appUidFromMsg(20010052) == spmData->appUid：新判据放行
+    int ret = ValidateSpmDataConsistency(spmData, accessTokenIdEx, 20010052, mgr, ctx);
+    EXPECT_EQ(ret, 0);
 
     TestDataFactory::FreeSpmData(spmData);
     TestDataFactory::FreeAppSpawnMgr(mgr);
@@ -547,7 +574,6 @@ HWTEST_F(AppSpawnSpmTest, App_Spawn_Spm_ValidateAppUidRefCount_004, TestSize.Lev
     ASSERT_NE(ctx, nullptr);
 
     RefcountContext refCtx = {};
-    refCtx.uid = CUSTOM_SANDBOX_UID;
     refCtx.appUid = CUSTOM_SANDBOX_APPUID;
     refCtx.spmAppUid = 2000;  // mismatch + nweb mode -> SpmGetUidRefCnt is called
 
@@ -580,7 +606,6 @@ HWTEST_F(AppSpawnSpmTest, App_Spawn_Spm_ValidateAppUidRefCount_005, TestSize.Lev
         .WillOnce(Return(1));
 
     RefcountContext refCtx = {};
-    refCtx.uid = CUSTOM_SANDBOX_UID;
     refCtx.appUid = CUSTOM_SANDBOX_APPUID;
     refCtx.spmAppUid = 2000;  // mismatch + isolated sandbox -> SpmGetUidRefCnt is called
 
@@ -739,7 +764,102 @@ HWTEST_F(AppSpawnSpmTest, App_Spawn_Spm_CollectDacInfoFromSPM_003, TestSize.Leve
 }
 
 // ============================================================================
-// 1.24 CollectPermissionFromSPM — normal
+// 1.24 CollectDacInfoFromSPM — both uid and appUid are overridden from SPM
+// ============================================================================
+/**
+ * @tc.name: App_Spawn_Spm_CollectDacInfoFromSPM_004
+ * @tc.desc: SPM 可信源同时覆盖 dacInfo 的 uid 与 appUid（双覆盖）
+ * @tc.type: FUNC
+ * @tc.level: Level1
+ */
+HWTEST_F(AppSpawnSpmTest, App_Spawn_Spm_CollectDacInfoFromSPM_004, TestSize.Level1)
+{
+    std::unique_ptr<AppSpawnMgr, decltype(&TestDataFactory::FreeAppSpawnMgr)> mgr(
+        TestDataFactory::CreateMockAppSpawnMgr(MODE_FOR_APP_SPAWN), TestDataFactory::FreeAppSpawnMgr);
+    std::unique_ptr<AppSpawningCtx, decltype(&TestDataFactory::FreeSpawningCtx)> ctx(
+        TestDataFactory::CreateMockSpawningCtx(), TestDataFactory::FreeSpawningCtx);
+    ASSERT_NE(mgr, nullptr);
+    ASSERT_NE(ctx, nullptr);
+
+    // ctx->message is NULL, so CheckAppMsgFlagsSet returns 0 (not isolated)
+
+    // SPM 可信数据：uid 与 appUid 取彼此不同的值，证明两者被独立覆盖
+    std::unique_ptr<SpmData, decltype(&TestDataFactory::FreeSpmData)> spmData(
+        TestDataFactory::CreateMockSpmData({.tokenid = 12345, .tokenidAttr = 0, .uid = 2000,
+            .appUid = 20010052, .apl = APL_NORMAL}),
+        TestDataFactory::FreeSpmData);
+    ASSERT_NE(spmData, nullptr);
+
+    int ret = CollectDacInfoFromSPM(mgr.get(), ctx.get(), nullptr, spmData.get(), &head_);
+    EXPECT_EQ(ret, 0);
+
+    // Verify DAC TLV: uid and appUid must both come from SPM
+    uint32_t dacCount = 0;
+    ListNode *node = nullptr;
+    ForEachListEntry(&head_, node) {
+        RebuildTlvEntry *entry = ListEntry(node, RebuildTlvEntry, node);
+        if (entry->entryType != TLV_ENTRY_STANDARD || entry->tlvType != TLV_DAC_INFO) {
+            continue;
+        }
+        dacCount++;
+        AppDacInfo *dacInfo = (AppDacInfo *)entry->data;
+        ASSERT_NE(dacInfo, nullptr);
+        EXPECT_EQ(dacInfo->uid, 2000u);        // overridden from SPM
+        EXPECT_EQ(dacInfo->appUid, 20010052u); // overridden from SPM
+    }
+    EXPECT_EQ(dacCount, 1u);
+}
+
+/**
+ * @tc.name: App_Spawn_Spm_CollectDacInfoFromSPM_005
+ * @tc.desc: 旧报文 uid 与 SPM 一致而 appUid 不一致时，校验 DAC 收集后的 appUid 取自 SPM
+ * @tc.type: FUNC
+ * @tc.level: Level1
+ */
+HWTEST_F(AppSpawnSpmTest, App_Spawn_Spm_CollectDacInfoFromSPM_005, TestSize.Level1)
+{
+    std::unique_ptr<AppSpawnMgr, decltype(&TestDataFactory::FreeAppSpawnMgr)> mgr(
+        TestDataFactory::CreateMockAppSpawnMgr(MODE_FOR_APP_SPAWN), TestDataFactory::FreeAppSpawnMgr);
+    std::unique_ptr<AppSpawningCtx, decltype(&TestDataFactory::FreeSpawningCtx)> ctx(
+        TestDataFactory::CreateMockSpawningCtx(), TestDataFactory::FreeSpawningCtx);
+    ASSERT_NE(mgr, nullptr);
+    ASSERT_NE(ctx, nullptr);
+
+    // 旧报文 DAC：uid=appUid=gid=2000（uid 与 SPM 一致）
+    std::unique_ptr<AppSpawnMsgNode, decltype(&TestDataFactory::FreeMessageNode)> msg(
+        BuildMessageWithTokenAndDac(12345, 2000), TestDataFactory::FreeMessageNode);
+    ASSERT_NE(msg, nullptr);
+
+    // SPM 数据：uid 与旧报文一致，appUid 不同，用于区分原值与 SPM 值
+    std::unique_ptr<SpmData, decltype(&TestDataFactory::FreeSpmData)> spmData(
+        TestDataFactory::CreateMockSpmData({.tokenid = 12345, .tokenidAttr = 0, .uid = 2000,
+            .appUid = 20010053, .apl = APL_NORMAL}),
+        TestDataFactory::FreeSpmData);
+    ASSERT_NE(spmData, nullptr);
+
+    int ret = CollectDacInfoFromSPM(mgr.get(), ctx.get(), msg.get(), spmData.get(), &head_);
+    EXPECT_EQ(ret, 0);
+
+    // Verify DAC TLV: copied from old message, appUid overridden from SPM
+    uint32_t dacCount = 0;
+    ListNode *node = nullptr;
+    ForEachListEntry(&head_, node) {
+        RebuildTlvEntry *entry = ListEntry(node, RebuildTlvEntry, node);
+        if (entry->entryType != TLV_ENTRY_STANDARD || entry->tlvType != TLV_DAC_INFO) {
+            continue;
+        }
+        dacCount++;
+        AppDacInfo *dacInfo = (AppDacInfo *)entry->data;
+        ASSERT_NE(dacInfo, nullptr);
+        EXPECT_EQ(dacInfo->uid, 2000u);        // same as SPM, value unchanged
+        EXPECT_EQ(dacInfo->appUid, 20010053u); // overridden from SPM
+        EXPECT_EQ(dacInfo->gid, 2000u);        // preserved from old message
+    }
+    EXPECT_EQ(dacCount, 1u);
+}
+
+// ============================================================================
+// 1.25 CollectPermissionFromSPM — normal
 // ============================================================================
 HWTEST_F(AppSpawnSpmTest, App_Spawn_Spm_CollectPermissionFromSPM_001, TestSize.Level1)
 {
@@ -920,7 +1040,7 @@ HWTEST_F(AppSpawnSpmTest, App_Spawn_Spm_RebuildMessageFromSPM_002, TestSize.Leve
         .WillOnce(Return(nullptr));
 
     int ret = RebuildMessageFromSPM(mgr, ctx);
-    // New code: GetTokenidAndUidFromMsg fails -> ReportSpmFailEvent + return 0 (fallback)
+    // New code: GetTokenidAndAppUidFromMsg fails -> ReportSpmFailEvent + return 0 (fallback)
     EXPECT_EQ(ret, 0);
 
     // Cleanup
@@ -981,6 +1101,261 @@ HWTEST_F(AppSpawnSpmTest, App_Spawn_Spm_RebuildMessageFromSPM_003, TestSize.Leve
     FreeTestMsg(msg);
     TestDataFactory::FreeAppSpawnMgr(mgr);
     TestDataFactory::FreeSpawningCtx(ctx);
+}
+
+// Exercise message replacement with serialized DAC data, including the fallback path.
+class AppSpawnSpmRebuildTest : public AppSpawnSpmTest {
+protected:
+    void SetUp() override
+    {
+        AppSpawnSpmTest::SetUp();
+        mgr_.content.mode = MODE_FOR_APP_SPAWN;
+        ctx_.message = BuildMessageWithTokenAndDac(TestDataFactory::TEST_TOKENID, CUSTOM_SANDBOX_APPUID);
+        ASSERT_NE(ctx_.message, nullptr);
+        oldAddress_ = reinterpret_cast<uintptr_t>(ctx_.message);
+        auto *dac = DacInfo();
+        dac->gidCount = 1;
+        dac->gidTable[0] = CUSTOM_SANDBOX_UID;
+        spm_.uid = CUSTOM_SANDBOX_UID;
+        spm_.appUid = CUSTOM_SANDBOX_APPUID;
+        auto *token = reinterpret_cast<AppSpawnTlv *>(ctx_.message->buffer);
+        EXPECT_CALL(*mock_, GetAppSpawnMsgInfo(ctx_.message, TLV_ACCESS_TOKEN_INFO))
+            .WillOnce(Return(token + 1));
+        EXPECT_CALL(*mock_, GetAppSpawnMsgInfo(ctx_.message, TLV_DAC_INFO)).WillOnce(Return(dac));
+        EXPECT_CALL(*mock_, SpmIncTokenidRefCnt(TestDataFactory::TEST_TOKENID, _)).WillOnce(Return(0));
+        EXPECT_CALL(*mock_, SpmIncUidRefCnt(CUSTOM_SANDBOX_APPUID, _)).WillOnce(Return(0));
+        EXPECT_CALL(*mock_, SpmDataNew(_, _, _)).WillOnce(Return(&spm_));
+        EXPECT_CALL(*mock_, SpmGetEntry(TestDataFactory::TEST_TOKENID, &spm_))
+            .WillOnce([this](uint32_t, SpmData *) { return getEntryResult_; });
+        EXPECT_CALL(*mock_, SpmDataFree(&spm_)).Times(1);
+    }
+
+    void TearDown() override
+    {
+        FreeTestMsg(ctx_.message);
+        AppSpawnSpmTest::TearDown();
+    }
+
+    AppDacInfo *DacInfo()
+    {
+        auto offset = ctx_.message->tlvOffset[TLV_DAC_INFO];
+        auto *tlv = reinterpret_cast<AppSpawnTlv *>(ctx_.message->buffer + offset);
+        return reinterpret_cast<AppDacInfo *>(tlv + 1);
+    }
+
+    AppSpawnMgr mgr_{};
+    AppSpawningCtx ctx_{};
+    SpmData spm_{};
+    int getEntryResult_ = 0;
+    uintptr_t oldAddress_ = 0;
+};
+
+HWTEST_F(AppSpawnSpmRebuildTest, CustomSandboxUsesSpmProcessUid, TestSize.Level1)
+{
+    ASSERT_EQ(RebuildMessageFromSPM(&mgr_, &ctx_), 0);
+    ASSERT_NE(ctx_.message, nullptr);
+    ASSERT_NE(reinterpret_cast<uintptr_t>(ctx_.message), oldAddress_);
+    ASSERT_NE(ctx_.message->tlvOffset[TLV_DAC_INFO], INVALID_OFFSET);
+    const auto *dac = DacInfo();
+    EXPECT_EQ(dac->uid, CUSTOM_SANDBOX_UID);
+    EXPECT_EQ(dac->appUid, CUSTOM_SANDBOX_APPUID);
+    EXPECT_EQ(dac->gid, CUSTOM_SANDBOX_APPUID);
+    ASSERT_EQ(dac->gidCount, 1u);
+    EXPECT_EQ(dac->gidTable[0], CUSTOM_SANDBOX_UID);
+}
+
+HWTEST_F(AppSpawnSpmRebuildTest, NormalAppUsesEqualIdentities, TestSize.Level1)
+{
+    spm_.uid = CUSTOM_SANDBOX_APPUID;
+    ASSERT_EQ(RebuildMessageFromSPM(&mgr_, &ctx_), 0);
+    ASSERT_NE(ctx_.message, nullptr);
+    ASSERT_NE(reinterpret_cast<uintptr_t>(ctx_.message), oldAddress_);
+    ASSERT_NE(ctx_.message->tlvOffset[TLV_DAC_INFO], INVALID_OFFSET);
+    const auto *dac = DacInfo();
+    EXPECT_EQ(dac->uid, CUSTOM_SANDBOX_APPUID);
+    EXPECT_EQ(dac->appUid, CUSTOM_SANDBOX_APPUID);
+    EXPECT_EQ(dac->gid, CUSTOM_SANDBOX_APPUID);
+    ASSERT_EQ(dac->gidCount, 1u);
+    EXPECT_EQ(dac->gidTable[0], CUSTOM_SANDBOX_UID);
+}
+
+HWTEST_F(AppSpawnSpmRebuildTest, AppUidMismatchKeepsOriginalMessage, TestSize.Level1)
+{
+    spm_.uid = CUSTOM_SANDBOX_APPUID;
+    spm_.appUid = CUSTOM_SANDBOX_APPUID + 1;
+    ASSERT_EQ(RebuildMessageFromSPM(&mgr_, &ctx_), 0);
+    ASSERT_EQ(reinterpret_cast<uintptr_t>(ctx_.message), oldAddress_);
+    EXPECT_EQ(DacInfo()->appUid, CUSTOM_SANDBOX_APPUID);
+}
+
+HWTEST_F(AppSpawnSpmRebuildTest, SpmGetEntryFailureKeepsOriginalMessage, TestSize.Level1)
+{
+    getEntryResult_ = EIO;
+    ASSERT_EQ(RebuildMessageFromSPM(&mgr_, &ctx_), 0);
+    ASSERT_EQ(reinterpret_cast<uintptr_t>(ctx_.message), oldAddress_);
+    EXPECT_EQ(DacInfo()->appUid, CUSTOM_SANDBOX_APPUID);
+}
+
+HWTEST_F(AppSpawnSpmRebuildTest, UnsupportedSpmGetEntryKeepsOriginalMessage, TestSize.Level1)
+{
+    getEntryResult_ = EOPNOTSUPP;
+    ASSERT_EQ(RebuildMessageFromSPM(&mgr_, &ctx_), 0);
+    ASSERT_EQ(reinterpret_cast<uintptr_t>(ctx_.message), oldAddress_);
+    EXPECT_EQ(DacInfo()->appUid, CUSTOM_SANDBOX_APPUID);
+}
+
+HWTEST_F(AppSpawnSpmRebuildTest, NWebCopiesOriginalDac, TestSize.Level1)
+{
+    mgr_.content.mode = MODE_FOR_NWEB_SPAWN;
+    spm_.appUid = CUSTOM_SANDBOX_APPUID + 1;
+    EXPECT_CALL(*mock_, SpmGetUidRefCnt(CUSTOM_SANDBOX_APPUID, _))
+        .WillOnce(DoAll(SetArgPointee<1>(1), Return(0)));
+    ASSERT_EQ(RebuildMessageFromSPM(&mgr_, &ctx_), 0);
+    ASSERT_NE(ctx_.message, nullptr);
+    ASSERT_NE(reinterpret_cast<uintptr_t>(ctx_.message), oldAddress_);
+    ASSERT_NE(ctx_.message->tlvOffset[TLV_DAC_INFO], INVALID_OFFSET);
+    const auto *dac = DacInfo();
+    EXPECT_EQ(dac->uid, CUSTOM_SANDBOX_APPUID);
+    EXPECT_EQ(dac->appUid, CUSTOM_SANDBOX_APPUID);
+    EXPECT_EQ(dac->gid, CUSTOM_SANDBOX_APPUID);
+    ASSERT_EQ(dac->gidCount, 1u);
+    EXPECT_EQ(dac->gidTable[0], CUSTOM_SANDBOX_UID);
+}
+
+HWTEST_F(AppSpawnSpmRebuildTest, IsolatedSandboxCopiesOriginalDac, TestSize.Level1)
+{
+    spm_.appUid = CUSTOM_SANDBOX_APPUID + 1;
+    EXPECT_CALL(*mock_, CheckAppSpawnMsgFlag(_, TLV_MSG_FLAGS, APP_FLAGS_ISOLATED_SANDBOX_TYPE))
+        .WillRepeatedly(Return(1));
+    EXPECT_CALL(*mock_, SpmGetUidRefCnt(CUSTOM_SANDBOX_APPUID, _))
+        .WillOnce(DoAll(SetArgPointee<1>(1), Return(0)));
+    ASSERT_EQ(RebuildMessageFromSPM(&mgr_, &ctx_), 0);
+    ASSERT_NE(ctx_.message, nullptr);
+    ASSERT_NE(reinterpret_cast<uintptr_t>(ctx_.message), oldAddress_);
+    ASSERT_NE(ctx_.message->tlvOffset[TLV_DAC_INFO], INVALID_OFFSET);
+    const auto *dac = DacInfo();
+    EXPECT_EQ(dac->uid, CUSTOM_SANDBOX_APPUID);
+    EXPECT_EQ(dac->appUid, CUSTOM_SANDBOX_APPUID);
+    EXPECT_EQ(dac->gid, CUSTOM_SANDBOX_APPUID);
+    ASSERT_EQ(dac->gidCount, 1u);
+    EXPECT_EQ(dac->gidTable[0], CUSTOM_SANDBOX_UID);
+}
+
+HWTEST_F(AppSpawnSpmRebuildTest, IsolatedAppUidMatchSkipsRefCountQuery, TestSize.Level1)
+{
+    EXPECT_CALL(*mock_, CheckAppSpawnMsgFlag(_, TLV_MSG_FLAGS, APP_FLAGS_ISOLATED_SANDBOX_TYPE))
+        .WillRepeatedly(Return(1));
+    EXPECT_CALL(*mock_, SpmGetUidRefCnt(_, _)).Times(0);
+    ASSERT_EQ(RebuildMessageFromSPM(&mgr_, &ctx_), 0);
+    ASSERT_NE(ctx_.message, nullptr);
+    ASSERT_NE(reinterpret_cast<uintptr_t>(ctx_.message), oldAddress_);
+    ASSERT_NE(ctx_.message->tlvOffset[TLV_DAC_INFO], INVALID_OFFSET);
+    EXPECT_EQ(DacInfo()->uid, CUSTOM_SANDBOX_APPUID);
+    EXPECT_EQ(DacInfo()->appUid, CUSTOM_SANDBOX_APPUID);
+}
+
+HWTEST_F(AppSpawnSpmRebuildTest, IsolatedInvalidAppUidRefCountKeepsOriginalMessage, TestSize.Level1)
+{
+    spm_.uid = CUSTOM_SANDBOX_APPUID;
+    spm_.appUid = CUSTOM_SANDBOX_APPUID + 1;
+    EXPECT_CALL(*mock_, CheckAppSpawnMsgFlag(_, TLV_MSG_FLAGS, APP_FLAGS_ISOLATED_SANDBOX_TYPE))
+        .WillRepeatedly(Return(1));
+    EXPECT_CALL(*mock_, SpmGetUidRefCnt(CUSTOM_SANDBOX_APPUID, _))
+        .WillOnce(DoAll(SetArgPointee<1>(2), Return(0)));
+    ASSERT_EQ(RebuildMessageFromSPM(&mgr_, &ctx_), 0);
+    ASSERT_EQ(reinterpret_cast<uintptr_t>(ctx_.message), oldAddress_);
+    EXPECT_EQ(DacInfo()->appUid, CUSTOM_SANDBOX_APPUID);
+}
+
+HWTEST_F(AppSpawnSpmRebuildTest, NWebColdRunWithZeroSpmAppUidSkipsRefCountQuery, TestSize.Level1)
+{
+    mgr_.content.mode = MODE_FOR_NWEB_COLD_RUN;
+    spm_.appUid = 0;
+    EXPECT_CALL(*mock_, SpmGetUidRefCnt(_, _)).Times(0);
+    ASSERT_EQ(RebuildMessageFromSPM(&mgr_, &ctx_), 0);
+    ASSERT_NE(ctx_.message, nullptr);
+    ASSERT_NE(reinterpret_cast<uintptr_t>(ctx_.message), oldAddress_);
+    ASSERT_NE(ctx_.message->tlvOffset[TLV_DAC_INFO], INVALID_OFFSET);
+    EXPECT_EQ(DacInfo()->uid, CUSTOM_SANDBOX_APPUID);
+    EXPECT_EQ(DacInfo()->appUid, CUSTOM_SANDBOX_APPUID);
+}
+
+HWTEST_F(AppSpawnSpmRebuildTest, IsolatedAppUidRefCountQueryErrorKeepsOriginalMessage, TestSize.Level1)
+{
+    spm_.appUid = CUSTOM_SANDBOX_APPUID + 1;
+    EXPECT_CALL(*mock_, CheckAppSpawnMsgFlag(_, TLV_MSG_FLAGS, APP_FLAGS_ISOLATED_SANDBOX_TYPE))
+        .WillRepeatedly(Return(1));
+    EXPECT_CALL(*mock_, SpmGetUidRefCnt(CUSTOM_SANDBOX_APPUID, _))
+        .WillOnce(DoAll(SetArgPointee<1>(1), Return(-1)));
+    ASSERT_EQ(RebuildMessageFromSPM(&mgr_, &ctx_), 0);
+    ASSERT_EQ(reinterpret_cast<uintptr_t>(ctx_.message), oldAddress_);
+    EXPECT_EQ(DacInfo()->appUid, CUSTOM_SANDBOX_APPUID);
+}
+
+HWTEST_F(AppSpawnSpmRebuildTest, CustomSandboxDecUsesAppUidAsKey, TestSize.Level1)
+{
+    // Custom sandbox: rebuilt DAC keeps uid != appUid; abort release must use the appUid key.
+    ASSERT_EQ(RebuildMessageFromSPM(&mgr_, &ctx_), 0);
+    ASSERT_NE(ctx_.message, nullptr);
+    ASSERT_NE(reinterpret_cast<uintptr_t>(ctx_.message), oldAddress_);
+    ASSERT_NE(ctx_.message->tlvOffset[TLV_DAC_INFO], INVALID_OFFSET);
+    auto *dac = DacInfo();
+    ASSERT_EQ(dac->uid, CUSTOM_SANDBOX_UID);
+    ASSERT_EQ(dac->appUid, CUSTOM_SANDBOX_APPUID);
+    ASSERT_EQ(ctx_.spmRefAdded, SPM_REF_TOKENID | SPM_REF_APPUID);
+    AppSpawnMsgAccessToken tokenInfo = {};
+    tokenInfo.accessTokenIdEx = TestDataFactory::TEST_TOKENID;
+    EXPECT_CALL(*mock_, GetAppSpawnMsgInfo(ctx_.message, TLV_ACCESS_TOKEN_INFO)).WillOnce(Return(&tokenInfo));
+    EXPECT_CALL(*mock_, SpmDecTokenidRefCnt(TestDataFactory::TEST_TOKENID, _)).WillOnce(Return(0));
+    EXPECT_CALL(*mock_, GetAppSpawnMsgInfo(ctx_.message, TLV_DAC_INFO)).WillOnce(Return(dac));
+    EXPECT_CALL(*mock_, SpmDecUidRefCnt(CUSTOM_SANDBOX_APPUID, _)).WillOnce(Return(0));
+    ASSERT_EQ(OnSpawnAbortUpdateRefCount(&mgr_, &ctx_), 0);
+    EXPECT_EQ(ctx_.spmRefAdded, SPM_REF_NONE);
+}
+
+HWTEST_F(AppSpawnSpmTest, TokenOnlyAbortSkipsAppUidRelease, TestSize.Level1)
+{
+    AppSpawnMgr mgr = {};
+    mgr.content.mode = MODE_FOR_APP_SPAWN;
+    AppSpawnMsgNode message = {};
+    AppSpawningCtx ctx = {};
+    ctx.message = &message;
+    ctx.spmRefAdded = SPM_REF_TOKENID;
+    AppSpawnMsgAccessToken tokenInfo = {};
+    tokenInfo.accessTokenIdEx = TestDataFactory::TEST_TOKENID;
+    EXPECT_CALL(*mock_, GetAppSpawnMsgInfo(&message, TLV_ACCESS_TOKEN_INFO)).WillOnce(Return(&tokenInfo));
+    EXPECT_CALL(*mock_, GetAppSpawnMsgInfo(&message, TLV_DAC_INFO)).Times(0);
+    EXPECT_CALL(*mock_, SpmDecTokenidRefCnt(TestDataFactory::TEST_TOKENID, _)).WillOnce(Return(0));
+    EXPECT_CALL(*mock_, SpmDecUidRefCnt(_, _)).Times(0);
+    ASSERT_EQ(OnSpawnAbortUpdateRefCount(&mgr, &ctx), 0);
+    EXPECT_EQ(ctx.spmRefAdded, SPM_REF_NONE);
+}
+
+HWTEST_F(AppSpawnSpmTest, TokenOnlyExitSkipsAppUidRelease, TestSize.Level1)
+{
+    AppSpawnMgr mgr = {};
+    mgr.content.mode = MODE_FOR_APP_SPAWN;
+    AppSpawnedProcess appInfo = {};
+    appInfo.tokenid = TestDataFactory::TEST_TOKENID;
+    appInfo.appUid = CUSTOM_SANDBOX_APPUID;
+    appInfo.spmRefAdded = SPM_REF_TOKENID;
+    EXPECT_CALL(*mock_, SpmDecTokenidRefCnt(TestDataFactory::TEST_TOKENID, _)).WillOnce(Return(0));
+    EXPECT_CALL(*mock_, SpmDecUidRefCnt(_, _)).Times(0);
+    ASSERT_EQ(OnAppExitUpdateRefCount(&mgr, &appInfo), 0);
+    EXPECT_EQ(appInfo.spmRefAdded, SPM_REF_NONE);
+}
+
+HWTEST_F(AppSpawnSpmTest, FailedAppUidReleaseKeepsExitRefBit, TestSize.Level1)
+{
+    AppSpawnMgr mgr = {};
+    mgr.content.mode = MODE_FOR_APP_SPAWN;
+    AppSpawnedProcess appInfo = {};
+    appInfo.appUid = CUSTOM_SANDBOX_APPUID;
+    appInfo.spmRefAdded = SPM_REF_APPUID;
+    EXPECT_CALL(*mock_, SpmDecTokenidRefCnt(_, _)).Times(0);
+    EXPECT_CALL(*mock_, SpmDecUidRefCnt(CUSTOM_SANDBOX_APPUID, _)).WillOnce(Return(-1));
+    ASSERT_EQ(OnAppExitUpdateRefCount(&mgr, &appInfo), 0);
+    EXPECT_EQ(appInfo.spmRefAdded, SPM_REF_APPUID);
 }
 
 // ============================================================================
@@ -1072,13 +1447,13 @@ HWTEST_F(AppSpawnSpmTest, SubspawnSpmHooks_001, TestSize.Level1)
     AppSpawningCtx ctx = {};
     AppSpawnMsgNode message = {};
     ctx.message = &message;
-    ctx.spmRefAdded = SPM_REF_TOKENID | SPM_REF_UID;
+    ctx.spmRefAdded = SPM_REF_TOKENID | SPM_REF_APPUID;
     AppSpawnedProcess appInfo = {};
-    appInfo.spmRefAdded = SPM_REF_TOKENID | SPM_REF_UID;
+    appInfo.spmRefAdded = SPM_REF_TOKENID | SPM_REF_APPUID;
     EXPECT_EQ(OnMessageRebuildFromSPM(&mgr, &ctx), 0);
     EXPECT_EQ(ctx.message, &message);
     EXPECT_EQ(OnSpawnAbortUpdateRefCount(&mgr, &ctx), 0);
-    EXPECT_EQ(ctx.spmRefAdded, SPM_REF_TOKENID | SPM_REF_UID);
+    EXPECT_EQ(ctx.spmRefAdded, SPM_REF_TOKENID | SPM_REF_APPUID);
     EXPECT_EQ(OnAppExitUpdateRefCount(&mgr, &appInfo), 0);
-    EXPECT_EQ(appInfo.spmRefAdded, SPM_REF_TOKENID | SPM_REF_UID);
+    EXPECT_EQ(appInfo.spmRefAdded, SPM_REF_TOKENID | SPM_REF_APPUID);
 }

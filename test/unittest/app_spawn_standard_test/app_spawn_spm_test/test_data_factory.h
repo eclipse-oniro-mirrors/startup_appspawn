@@ -34,6 +34,7 @@ struct SpmDataConfig {
     uint32_t tokenid = 12345678;
     uint32_t tokenidAttr = 0x12345678;
     uint32_t uid = 1000;
+    uint32_t appUid = 0;  // 0 means "same as uid"
     uint32_t apl = APL_SYSTEM_CORE;
     uint64_t ownerid = 999999;
     uint32_t idType = 0;

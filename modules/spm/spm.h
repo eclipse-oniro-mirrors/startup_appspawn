@@ -36,7 +36,7 @@
 // SPM reference count bitmap flags (for spmRefAdded field)
 #define SPM_REF_NONE      0x00  // No refcounts incremented
 #define SPM_REF_TOKENID   0x01  // bit 0: tokenid refcount incremented
-#define SPM_REF_UID       0x02  // bit 1: appUid refcount incremented
+#define SPM_REF_APPUID    0x02  // bit 1: appUid refcount incremented
 
 // SPM message rebuild error codes
 // Error code format: 0x04E1xxxx (APPSPAWN_SPAWNER module)
@@ -51,9 +51,9 @@ typedef enum {
     SPM_ERROR_GET_SPM_FAILED = -7,          // Failed to get SPM data from kernel
     SPM_ERROR_TLV_BUILD_FAILED = -8,        // TLV building failed (processing error)
     SPM_ERROR_MSG_REBUILD_FAILED = -9,      // Message rebuild failed (processing error)
-    SPM_ERROR_UID_MISMATCH = -10,
-    SPM_ERROR_MISSING_MSG_DATA = -11,
-    SPM_ERROR_SPM_NOSUPP = -12,
+    SPM_ERROR_UID_MISMATCH = -10,           // appUid mismatch between message and SPM
+    SPM_ERROR_MISSING_MSG_DATA = -11,       // Required message data missing (e.g. TLV_DAC_INFO)
+    SPM_ERROR_SPM_NOSUPP = -12,             // Kernel SPM not supported (fall back to original message)
 } SpmErrorCode;
 
 #ifdef __cplusplus

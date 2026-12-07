@@ -44,6 +44,7 @@ SpmData* TestDataFactory::CreateMockSpmData(const SpmDataConfig &config)
     data->tokenid = config.tokenid;
     data->tokenidAttr = config.tokenidAttr;
     data->uid = config.uid;
+    data->appUid = (config.appUid != 0) ? config.appUid : config.uid;
     data->apl = config.apl;
     data->ownerid = config.ownerid;
     data->idType = config.idType;

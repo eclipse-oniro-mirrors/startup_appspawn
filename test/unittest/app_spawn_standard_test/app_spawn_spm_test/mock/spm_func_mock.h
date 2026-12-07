@@ -46,9 +46,9 @@ void SpmDataFree(SpmData *spmData);
 int32_t SpmGetEntry(uint32_t tokenid, SpmData *spmData);
 int32_t SpmIncTokenidRefCnt(uint32_t tokenid, uint32_t spawnId);
 int32_t SpmDecTokenidRefCnt(uint32_t tokenid, uint32_t spawnId);
-int32_t SpmIncUidRefCnt(uint32_t uid, uint32_t spawnId);
-int32_t SpmDecUidRefCnt(uint32_t uid, uint32_t spawnId);
-int32_t SpmGetUidRefCnt(uint32_t uid, uint64_t *refCnt);
+int32_t SpmIncUidRefCnt(uint32_t appUid, uint32_t spawnId);
+int32_t SpmDecUidRefCnt(uint32_t appUid, uint32_t spawnId);
+int32_t SpmGetUidRefCnt(uint32_t appUid, uint64_t *refCnt);
 int32_t SpmClearSpawnidRefCnt(uint32_t spawnId);
 // Note: Permission functions (GetPermissionsFromKernel, FilterKernelPermissions,
 // TransferSpmExternPerms, TransferOpCodeToPermission) are declared in perm_setproc_c.h
@@ -85,10 +85,10 @@ public:
     virtual int32_t SpmIncTokenidRefCnt(uint32_t tokenid, uint32_t spawnId) = 0;
     virtual int32_t SpmDecTokenidRefCnt(uint32_t tokenid, uint32_t spawnId) = 0;
 
-    // UID 引用计数管理
-    virtual int32_t SpmIncUidRefCnt(uint32_t uid, uint32_t spawnId) = 0;
-    virtual int32_t SpmDecUidRefCnt(uint32_t uid, uint32_t spawnId) = 0;
-    virtual int32_t SpmGetUidRefCnt(uint32_t uid, uint64_t *refCnt) = 0;
+    // 应用标识（appUid）引用计数管理
+    virtual int32_t SpmIncUidRefCnt(uint32_t appUid, uint32_t spawnId) = 0;
+    virtual int32_t SpmDecUidRefCnt(uint32_t appUid, uint32_t spawnId) = 0;
+    virtual int32_t SpmGetUidRefCnt(uint32_t appUid, uint64_t *refCnt) = 0;
 
     // 清理操作
     virtual int32_t SpmClearSpawnidRefCnt(uint32_t spawnId) = 0;
@@ -121,9 +121,9 @@ public:
     MOCK_METHOD(int32_t, SpmGetEntry, (uint32_t tokenid, SpmData *spmData));
     MOCK_METHOD(int32_t, SpmIncTokenidRefCnt, (uint32_t tokenid, uint32_t spawnId));
     MOCK_METHOD(int32_t, SpmDecTokenidRefCnt, (uint32_t tokenid, uint32_t spawnId));
-    MOCK_METHOD(int32_t, SpmIncUidRefCnt, (uint32_t uid, uint32_t spawnId));
-    MOCK_METHOD(int32_t, SpmDecUidRefCnt, (uint32_t uid, uint32_t spawnId));
-    MOCK_METHOD(int32_t, SpmGetUidRefCnt, (uint32_t uid, uint64_t *refCnt));
+    MOCK_METHOD(int32_t, SpmIncUidRefCnt, (uint32_t appUid, uint32_t spawnId));
+    MOCK_METHOD(int32_t, SpmDecUidRefCnt, (uint32_t appUid, uint32_t spawnId));
+    MOCK_METHOD(int32_t, SpmGetUidRefCnt, (uint32_t appUid, uint64_t *refCnt));
     MOCK_METHOD(int32_t, SpmClearSpawnidRefCnt, (uint32_t spawnId));
     // Permission-related MOCK_METHODs
     MOCK_METHOD(int32_t, GetPermissionsFromKernel,

@@ -70,26 +70,26 @@ int32_t SpmDecTokenidRefCnt(uint32_t tokenid, uint32_t spawnId)
     return -1;
 }
 
-int32_t SpmIncUidRefCnt(uint32_t uid, uint32_t spawnId)
+int32_t SpmIncUidRefCnt(uint32_t appUid, uint32_t spawnId)
 {
     if (SpmFuncMock::spmFuncMock_ != nullptr) {
-        return SpmFuncMock::spmFuncMock_->SpmIncUidRefCnt(uid, spawnId);
+        return SpmFuncMock::spmFuncMock_->SpmIncUidRefCnt(appUid, spawnId);
     }
     return -1;
 }
 
-int32_t SpmDecUidRefCnt(uint32_t uid, uint32_t spawnId)
+int32_t SpmDecUidRefCnt(uint32_t appUid, uint32_t spawnId)
 {
     if (SpmFuncMock::spmFuncMock_ != nullptr) {
-        return SpmFuncMock::spmFuncMock_->SpmDecUidRefCnt(uid, spawnId);
+        return SpmFuncMock::spmFuncMock_->SpmDecUidRefCnt(appUid, spawnId);
     }
     return -1;
 }
 
-int32_t SpmGetUidRefCnt(uint32_t uid, uint64_t *refCnt)
+int32_t SpmGetUidRefCnt(uint32_t appUid, uint64_t *refCnt)
 {
     if (SpmFuncMock::spmFuncMock_ != nullptr) {
-        return SpmFuncMock::spmFuncMock_->SpmGetUidRefCnt(uid, refCnt);
+        return SpmFuncMock::spmFuncMock_->SpmGetUidRefCnt(appUid, refCnt);
     }
     return -1;
 }
