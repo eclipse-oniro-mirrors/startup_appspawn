@@ -105,9 +105,11 @@ bool IsSupportSubSpawn(void);
 char *GetSubSpawnSocketName(int uid);
 
 /**
- * Create an independent client for /data/service/el1/startup/subspawn_<decimal uid>.
+ * Acquire a shared client for /data/service/el1/startup/subspawn_<decimal uid>.
  * After CREATE succeeds, build the path using the application uid supplied in its DAC information.
- * The caller owns the handle and must destroy it after all sends have completed.
+ * Identical socket names in this process share a handle, connection and timeout settings.
+ * Each successful initialization, including through AppSpawnClientInit, must be paired with
+ * one AppSpawnClientDestroy after the caller's sends have completed. The last release frees the client.
  * MSG_APP_SPAWN requests are not automatically replayed after a send attempt.
  */
 int AppSpawnClientInitSubspawn(const char *socketName, AppSpawnClientHandle *handle);
@@ -159,7 +161,6 @@ typedef enum {
     MSG_SPAWN_WORKER_PROCESS,     // Request to spawn the worker process
     MSG_SPAWN_SERVICE_BIN,        // Request to spawn a daemon process (IPC boundary — needs protocol owner review)
     MSG_SUBSPAWN_CREATE,         // Create or reuse a per-application subspawn instance
-    MSG_SUBSPAWN_SHUTDOWN,       // Ask main appspawn to terminate and clean up an instance
     MAX_TYPE_INVALID
 } AppSpawnMsgType;
 
@@ -344,7 +345,6 @@ int AppSpawnClientAddPermission(AppSpawnClientHandle handle, AppSpawnReqMsgHandl
 #define MSG_EXT_NAME_APP_ENV "AppEnv"
 #define MSG_EXT_NAME_APP_EXTENSION "AppExtension"
 #define MSG_EXT_NAME_BEGET_PID "AppPid"
-#define MSG_EXT_NAME_SUBSPAWN_PID "SubspawnPid" // SHUTDOWN target, binary pid_t; sent to main appspawn
 #define MSG_EXT_NAME_BEGET_PTY_NAME "ptyName"
 #define MSG_EXT_NAME_ACCOUNT_ID "AccountId"
 #define MSG_EXT_NAME_PROVISION_TYPE "ProvisionType"
@@ -368,9 +368,10 @@ int AppSpawnClientAddPermission(AppSpawnClientHandle handle, AppSpawnReqMsgHandl
 
 /**
  * Optional CREATE extension containing a JSON object with hapPath, so, entry and ns.
- * The JSON payload is limited to 8 KiB. Omission requests an instance without preloading.
- * Preload data is not part of the (bundleName, uid) reuse key; callers must SHUTDOWN
- * the existing instance before CREATE when application assets change.
+ * Omission requests an instance without preloading.
+ * Preload data is not part of the (bundleName, uid) reuse key. When application assets
+ * change, the managing process must terminate the existing instance and wait for the
+ * existing process-death handling to reclaim it before issuing CREATE.
  */
 #define MSG_EXT_NAME_SUBSPAWN_PRELOAD "SubspawnPreload"
 

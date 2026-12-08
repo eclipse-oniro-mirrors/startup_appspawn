@@ -16,10 +16,12 @@
 #include <cerrno>
 #include <csignal>
 #include <cstdlib>
+#include <future>
 #include <memory>
 #include <string>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -33,6 +35,7 @@ namespace OHOS {
 namespace {
 constexpr int CLEANUP_RETRY = 20;
 constexpr int CLEANUP_INTERVAL_US = 50 * 1000;
+using ClientPtr = std::unique_ptr<void, decltype(&AppSpawnClientDestroy)>;
 
 uint64_t ReadNumber(const char *value, uint64_t maxValue)
 {
@@ -78,7 +81,7 @@ int FillIdentity(AppSpawnReqMsgHandle req, const TestIdentity &identity)
 }
 
 int SendRequest(AppSpawnClientHandle handle, AppSpawnMsgType type, const TestIdentity &identity,
-    AppSpawnResult &result, pid_t instancePid = 0)
+    AppSpawnResult &result)
 {
     AppSpawnReqMsgHandle req = INVALID_REQ_HANDLE;
     int ret = AppSpawnReqMsgCreate(type, identity.bundle, &req);
@@ -96,9 +99,6 @@ int SendRequest(AppSpawnClientHandle handle, AppSpawnMsgType type, const TestIde
             const std::string parentUid = std::to_string(identity.uid);
             ret = AppSpawnReqMsgAddStringInfo(req, MSG_EXT_NAME_PARENT_UID, parentUid.c_str());
         }
-    } else if (type == MSG_SUBSPAWN_SHUTDOWN) {
-        ret = AppSpawnReqMsgAddExtInfo(req, MSG_EXT_NAME_SUBSPAWN_PID,
-            reinterpret_cast<const uint8_t *>(&instancePid), sizeof(instancePid));
     }
     if (ret != 0) {
         return ret;
@@ -128,6 +128,108 @@ bool WaitForCleanup(pid_t pid, pid_t childPid, const char *socketName)
     return false;
 }
 }  // namespace
+
+class SubspawnClientMstTest : public testing::Test {};
+
+/**
+ * @tc.name: SubspawnClient_Mst_Reuse_001
+ * @tc.desc: 两个初始化入口按路径复用生产库 handle，部分释放后仍可继续获取同一 handle。
+ * @tc.type: FUNC
+ */
+HWTEST_F(SubspawnClientMstTest, SubspawnClient_Mst_Reuse_001, TestSize.Level1)
+{
+    const char *path = "/data/service/el1/startup/subspawn_2147483647";
+    AppSpawnClientHandle first = nullptr;
+    ASSERT_EQ(AppSpawnClientInitSubspawn(path, &first), 0);
+    ClientPtr firstClient(first, &AppSpawnClientDestroy);
+    ASSERT_NE(first, nullptr);
+    AppSpawnClientHandle second = nullptr;
+    ASSERT_EQ(AppSpawnClientInit(path, &second), 0);
+    ClientPtr secondClient(second, &AppSpawnClientDestroy);
+    ASSERT_EQ(first, second);
+    firstClient.reset();
+    AppSpawnClientHandle third = nullptr;
+    ASSERT_EQ(AppSpawnClientInitSubspawn(path, &third), 0);
+    ClientPtr thirdClient(third, &AppSpawnClientDestroy);
+    ASSERT_EQ(second, third);
+    secondClient.reset();
+    thirdClient.reset();
+    AppSpawnClientHandle recreated = nullptr;
+    ASSERT_EQ(AppSpawnClientInitSubspawn(path, &recreated), 0);
+    ClientPtr recreatedClient(recreated, &AppSpawnClientDestroy);
+    ASSERT_NE(recreated, nullptr);
+    AppSpawnClientHandle shared = nullptr;
+    ASSERT_EQ(AppSpawnClientInitSubspawn(path, &shared), 0);
+    ClientPtr sharedClient(shared, &AppSpawnClientDestroy);
+    EXPECT_EQ(recreated, shared);
+}
+
+/**
+ * @tc.name: SubspawnClient_Mst_Isolation_001
+ * @tc.desc: 不同路径的生产库 handle 独立，释放其中一个不影响另一个路径的缓存。
+ * @tc.type: FUNC
+ */
+HWTEST_F(SubspawnClientMstTest, SubspawnClient_Mst_Isolation_001, TestSize.Level1)
+{
+    const char *firstPath = "/data/service/el1/startup/subspawn_2147483647";
+    const char *secondPath = "/data/service/el1/startup/subspawn_2147483646";
+    AppSpawnClientHandle first = nullptr;
+    ASSERT_EQ(AppSpawnClientInitSubspawn(firstPath, &first), 0);
+    ClientPtr firstClient(first, &AppSpawnClientDestroy);
+    AppSpawnClientHandle second = nullptr;
+    ASSERT_EQ(AppSpawnClientInitSubspawn(secondPath, &second), 0);
+    ClientPtr secondClient(second, &AppSpawnClientDestroy);
+    ASSERT_NE(first, second);
+    firstClient.reset();
+    AppSpawnClientHandle shared = nullptr;
+    ASSERT_EQ(AppSpawnClientInitSubspawn(secondPath, &shared), 0);
+    ClientPtr sharedClient(shared, &AppSpawnClientDestroy);
+    EXPECT_EQ(second, shared);
+}
+
+/**
+ * @tc.name: SubspawnClient_Mst_Concurrent_001
+ * @tc.desc: 并发获取及释放同名 handle，保留的引用使缓存持续有效。
+ * @tc.type: RELI
+ */
+HWTEST_F(SubspawnClientMstTest, SubspawnClient_Mst_Concurrent_001, TestSize.Level2)
+{
+    const std::string path = "/data/service/el1/startup/subspawn_2147483647";
+    std::promise<void> start;
+    std::shared_future<void> ready = start.get_future().share();
+    constexpr size_t clientCount = 8;
+    std::vector<std::future<AppSpawnClientHandle>> results;
+    for (size_t index = 0; index < clientCount; index++) {
+        results.emplace_back(std::async(std::launch::async, [path, ready]() {
+            ready.wait();
+            AppSpawnClientHandle handle = nullptr;
+            EXPECT_EQ(AppSpawnClientInitSubspawn(path.c_str(), &handle), 0);
+            return handle;
+        }));
+    }
+    start.set_value();
+    std::vector<ClientPtr> clients;
+    for (auto &result : results) {
+        clients.emplace_back(result.get(), &AppSpawnClientDestroy);
+        ASSERT_NE(clients.back(), nullptr);
+        EXPECT_EQ(clients.back().get(), clients.front().get());
+    }
+    AppSpawnClientHandle retained = clients.front().get();
+    std::vector<std::future<void>> releases;
+    for (size_t index = 1; index < clients.size(); index++) {
+        releases.emplace_back(
+            std::async(std::launch::async, [client = std::move(clients[index]), path, retained]() mutable {
+                client.reset();
+                AppSpawnClientHandle handle = nullptr;
+                EXPECT_EQ(AppSpawnClientInitSubspawn(path.c_str(), &handle), 0);
+                ClientPtr acquired(handle, &AppSpawnClientDestroy);
+                EXPECT_EQ(handle, retained);
+            }));
+    }
+    for (auto &release : releases) {
+        release.get();
+    }
+}
 
 class SubspawnMstTest : public testing::Test {
 protected:
@@ -179,9 +281,7 @@ protected:
 
     void StopInstance()
     {
-        AppSpawnResult result = {};
-        ASSERT_EQ(SendRequest(appspawn_.get(), MSG_SUBSPAWN_SHUTDOWN, identity_, result, instancePid_), 0);
-        ASSERT_EQ(result.result, 0);
+        ASSERT_EQ(kill(instancePid_, SIGKILL), 0);
         const pid_t pid = instancePid_;
         instancePid_ = 0;
         EXPECT_TRUE(WaitForCleanup(pid, childPid_, socketName_.get()));
@@ -226,21 +326,32 @@ HWTEST_F(SubspawnMstTest, Subspawn_Mst_Fork_001, TestSize.Level0)
     AppSpawnClientHandle handle = nullptr;
     ASSERT_EQ(AppSpawnClientInitSubspawn(socketName_.get(), &handle), 0);
     std::unique_ptr<void, decltype(&AppSpawnClientDestroy)> instance(handle, &AppSpawnClientDestroy);
+    AppSpawnClientHandle shared = nullptr;
+    ASSERT_EQ(AppSpawnClientInit(socketName_.get(), &shared), 0);
+    ClientPtr sharedInstance(shared, &AppSpawnClientDestroy);
+    ASSERT_EQ(handle, shared);
+    instance.reset();
 
     AppSpawnResult result = {};
-    ASSERT_EQ(SendRequest(instance.get(), MSG_APP_SPAWN, identity_, result), 0);
+    ASSERT_EQ(SendRequest(sharedInstance.get(), MSG_APP_SPAWN, identity_, result), 0);
     ASSERT_EQ(result.result, 0);
     ASSERT_GT(result.pid, 0);
     ASSERT_NE(result.pid, instancePid_);
     childPid_ = result.pid;
+    sharedInstance.reset();
+    AppSpawnClientHandle recreated = nullptr;
+    ASSERT_EQ(AppSpawnClientInitSubspawn(socketName_.get(), &recreated), 0);
+    ClientPtr recreatedInstance(recreated, &AppSpawnClientDestroy);
+    ASSERT_EQ(SendRequest(recreatedInstance.get(), MSG_DUMP, identity_, result), 0);
+    EXPECT_EQ(result.result, APPSPAWN_SUBSPAWN_INSTANCE_INVALID);
 }
 
 /**
- * @tc.name: Subspawn_Mst_Shutdown_001
- * @tc.desc: 经主 appspawn 关闭实例并验证进程与 socket 回收
+ * @tc.name: Subspawn_Mst_Cleanup_001
+ * @tc.desc: 终止实例并验证原有死亡处理链路回收进程与 socket
  * @tc.type: FUNC
  */
-HWTEST_F(SubspawnMstTest, Subspawn_Mst_Shutdown_001, TestSize.Level0)
+HWTEST_F(SubspawnMstTest, Subspawn_Mst_Cleanup_001, TestSize.Level0)
 {
     ASSERT_NO_FATAL_FAILURE(StartInstance());
     ASSERT_EQ(kill(instancePid_, 0), 0);

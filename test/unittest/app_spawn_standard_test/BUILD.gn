@@ -19,9 +19,13 @@ if (!defined(ohos_lite)) {
   ohos_unittest("AppSpawn_ut") {
     module_out_path = "appspawn/appspawn"
     cflags = [ "-Dprivate=public" ]
+    ldflags = [
+      "-Wl,--wrap=LE_CreateStreamServer",
+      "-Wl,--wrap=AppSpawnProcessMsg",
+    ]
     if (appspawn_unittest_coverage) {
       cflags += [ "--coverage" ]
-      ldflags = [ "--coverage" ]
+      ldflags += [ "--coverage" ]
       cflags_cc = [ "--coverage" ]
     }
     deps = []

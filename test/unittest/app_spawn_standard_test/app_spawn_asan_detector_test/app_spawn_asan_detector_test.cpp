@@ -15,6 +15,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <gtest/gtest.h>
+#include <memory>
 #include <unistd.h>
 
 #include "appspawn_modulemgr.h"
@@ -717,5 +718,41 @@ HWTEST_F(AppSpawnAsanDetectorTest, AsanSpawnInitSpawningEnv04, TestSize.Level1)
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
     DeleteAppSpawnMgr(mgr);
+}
+
+/*
+ * @tc.name: SubspawnAsanHooks_001
+ * @tc.desc: CREATE and instance FORK must not enable cold start or alter inherited sanitizer environment.
+ * @tc.type: FUNC
+ * @tc.require: issue2268
+ */
+HWTEST_F(AppSpawnAsanDetectorTest, SubspawnAsanHooks_001, TestSize.Level1)
+{
+    AppSpawnClientHandle handle = nullptr;
+    ASSERT_EQ(AppSpawnClientInit(APPSPAWN_SERVER_NAME, &handle), 0);
+    std::unique_ptr<void, decltype(&AppSpawnClientDestroy)> client(handle, AppSpawnClientDestroy);
+    SpawningTestHelper helper;
+    const struct {
+        RunMode mode;
+        AppSpawnMsgType type;
+    } cases[] = {{MODE_FOR_SUB_SPAWN, MSG_APP_SPAWN}, {MODE_FOR_APP_SPAWN, MSG_SUBSPAWN_CREATE}};
+    for (const auto &item : cases) {
+        SCOPED_TRACE(item.mode);
+        auto request = helper.SpawningTestCreateSendMsg(client.get(), item.type, 0);
+        ASSERT_NE(request, INVALID_REQ_HANDLE);
+        ASSERT_EQ(AppSpawnReqMsgSetAppFlag(request, APP_FLAGS_ASANENABLED), 0);
+        ASSERT_EQ(AppSpawnReqMsgSetAppFlag(request, APP_FLAGS_HWASAN_ENABLED), 0);
+        std::unique_ptr<AppSpawningCtx, decltype(&DeleteAppSpawningCtx)> property(
+            helper.SpawningTestGetAppProperty(client.get(), request), DeleteAppSpawningCtx);
+        ASSERT_NE(property, nullptr);
+        AppSpawnMgr mgr = {};
+        mgr.content.mode = item.mode;
+        const uint32_t flags = property->client.flags;
+        EXPECT_EQ(AsanSpawnGetSpawningFlag(&mgr, property.get()), 0);
+        EXPECT_EQ(AsanSpawnInitSpawningEnv(&mgr, property.get()), 0);
+        EXPECT_EQ(property->client.flags, flags);
+        EXPECT_EQ(property->forkCtx.coldRunPath, nullptr);
+        EXPECT_EQ(getenv("LD_PRELOAD"), nullptr);
+    }
 }
 }   // namespace OHOS

@@ -56,8 +56,6 @@
 #define FD_PATH_SIZE 128
 #define THREAD_LIST_BUFFER_SIZE 512
 #define UNLOCK_MOUNT_TIMEOUT_MS 30000  // 30s timeout for unlock mount
-#define SUBSPAWN_SHUTDOWN_WAIT_COUNT 100
-#define SUBSPAWN_SHUTDOWN_WAIT_US 10000
 
 #define PREFORK_PROCESS "apppool"
 #define APPSPAWN_MSG_USER_CHECK_COUNT 4
@@ -546,8 +544,6 @@ static int OnConnection(const LoopHandle loopHandle, const TaskHandle server)
 
     AppSpawnConnection *connection = (AppSpawnConnection *)LE_GetUserData(stream);
     APPSPAWN_CHECK(connection != NULL, return -1, "Failed to alloc stream");
-    connection->peerUid = (uid_t)-1;
-    connection->peerCredValid = false;
     int socketFd = LE_GetSocketFd(stream);
     struct ucred cred = {-1, -1, -1};
     socklen_t credSize = sizeof(struct ucred);
@@ -569,8 +565,6 @@ static int OnConnection(const LoopHandle loopHandle, const TaskHandle server)
     }
     SetFdCtrl(LE_GetSocketFd(stream), FD_CLOEXEC);
 
-    connection->peerUid = cred.uid;
-    connection->peerCredValid = true;
     connection->connectionId = ++connectionId;
     connection->stream = stream;
     connection->receiverCtx.fdCount = 0;
@@ -1658,7 +1652,8 @@ static void ProcessSpawnCreateSubspawn(AppSpawnConnection *connection, AppSpawnM
 {
     AppSpawnMgr *mgr = GetAppSpawnMgr();
     if (mgr->content.mode != MODE_FOR_APP_SPAWN ||
-        strcmp(mgr->content.longProcName, APPSPAWN_SERVER_NAME) != 0) {
+        strcmp(mgr->content.longProcName, APPSPAWN_SERVER_NAME) != 0 ||
+        !CheckEnabled("const.startup.appspawn_support_subspawn.enable", "1")) {
         SendResponse(connection, &message->msgHeader, APPSPAWN_SUBSPAWN_INSTANCE_INVALID, 0);
         DeleteAppSpawnMsg(&message);
         return;
@@ -2713,43 +2708,6 @@ APPSPAWN_STATIC void ProcessObserveProcessSignalMsg(AppSpawnConnection *connecti
     DeleteAppSpawnMsg(&message);
 }
 
-APPSPAWN_STATIC bool IsSubspawnShutdownAllowed(const AppSpawnConnection *connection)
-{
-    return connection != NULL && connection->peerCredValid &&
-        (connection->peerUid == APPSPAWN_ROOT_UID || connection->peerUid == APPSPAWN_FOUNDATION_UID);
-}
-
-APPSPAWN_STATIC int ProcessSubspawnShutdownMsg(AppSpawnConnection *connection, AppSpawnMsgNode *message)
-{
-    APPSPAWN_CHECK(IsSubspawnShutdownAllowed(connection), return APPSPAWN_SUBSPAWN_INSTANCE_INVALID,
-        "Subspawn shutdown denied for peer uid %{public}u",
-        connection == NULL ? (uid_t)-1 : connection->peerUid);
-    AppSpawnMgr *mgr = GetAppSpawnMgr();
-    APPSPAWN_CHECK(mgr != NULL && mgr->content.mode == MODE_FOR_APP_SPAWN &&
-        strcmp(mgr->content.longProcName, APPSPAWN_SERVER_NAME) == 0,
-        return APPSPAWN_SUBSPAWN_INSTANCE_INVALID, "Only main appspawn can shut down a subspawn instance");
-    int ret = CheckAppSpawnMsg(message);
-    APPSPAWN_CHECK_ONLY_EXPER(ret == 0, return ret);
-    uint32_t length = 0;
-    const void *pidInfo = GetAppSpawnMsgExtInfo(message, MSG_EXT_NAME_SUBSPAWN_PID, &length);
-    pid_t pid = 0;
-    APPSPAWN_CHECK(pidInfo != NULL && length == sizeof(pid) &&
-        memcpy_s(&pid, sizeof(pid), pidInfo, sizeof(pid)) == 0 && pid > 0,
-        return APPSPAWN_SUBSPAWN_INSTANCE_INVALID, "Invalid subspawn shutdown pid");
-    const AppSpawnMsgDacInfo *dac = GetAppSpawnMsgInfo(message, TLV_DAC_INFO);
-    const AppSpawnMsgBundleInfo *bundle = GetAppSpawnMsgInfo(message, TLV_BUNDLE_INFO);
-    AppSpawnedProcess *process = GetSubspawnProcess(pid);
-    APPSPAWN_CHECK(process != NULL && dac != NULL && bundle != NULL &&
-        process->uid == dac->uid && strcmp(process->name, bundle->bundleName) == 0,
-        return APPSPAWN_SUBSPAWN_INSTANCE_INVALID, "Subspawn shutdown identity mismatch");
-    int status = 0;
-    APPSPAWN_CHECK(KillAndWaitStatus(pid, SIGTERM, &status) == 0,
-        return APPSPAWN_SYSTEM_ERROR, "Failed to reap subspawn instance %{public}d", pid);
-    // Use the normal death hooks for cgroup cleanup, socket removal and reference release.
-    HandleDiedPid(pid, process->uid, status);
-    return 0;
-}
-
 static void ProcessRecvMsg(AppSpawnConnection *connection, AppSpawnMsgNode *message)
 {
     AppSpawnMsg *msg = &message->msgHeader;
@@ -2767,11 +2725,6 @@ static void ProcessRecvMsg(AppSpawnConnection *connection, AppSpawnMsgNode *mess
 
     int ret;
     switch (msg->msgType) {
-        case MSG_SUBSPAWN_SHUTDOWN:
-            ret = ProcessSubspawnShutdownMsg(connection, message);
-            SendResponse(connection, msg, ret, 0);
-            DeleteAppSpawnMsg(&message);
-            break;
         case MSG_GET_RENDER_TERMINATION_STATUS: {  // get status
             AppSpawnResult result = {0};
             ret = ProcessTerminationStatusMsg(message, &result);

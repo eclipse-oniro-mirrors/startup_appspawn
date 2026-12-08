@@ -14,6 +14,7 @@
  */
 
 #include <cerrno>
+#include <climits>
 #include <cstring>
 #include <dirent.h>
 #include <fcntl.h>
@@ -22,6 +23,8 @@
 #include <string>
 #include <vector>
 #include <sys/socket.h>
+#include <sys/signalfd.h>
+#include <poll.h>
 #include <sys/stat.h>
 #include <sys/un.h>
 #include <sys/wait.h>
@@ -53,6 +56,7 @@ static void TestRegChildLooper(AppSpawnContent *content, ChildLoop loop);
 static void TestEnvClear(AppSpawnContent *content, AppSpawnClient *client);
 static int TestMakeDirRec(const char *path, mode_t mode, int lastPath);
 void ResetSubspawnPreloadMock();
+void SetSubspawnLibraryLoadFailureForTest(bool fail);
 bool GetSubspawnPreloadSystemAppForTest();
 
 namespace OHOS {
@@ -102,6 +106,10 @@ constexpr size_t TEST_FD_KEY_MAX_LEN = 32;
 constexpr int TEST_FD_BASE = 40;
 
 struct SubspawnMock {
+    int uidError = 0;
+    int gidError = 0;
+    int uidCalls = 0;
+    int gidCalls = 0;
     bool bindFail = false;
     bool chmodFail = false;
     bool chownFail = false;
@@ -125,6 +133,7 @@ struct SubspawnMock {
     int fcntlFailCommand = -1;
     int fcntlFailFd = -1;
     int fcntlFlags = 0;
+    int fcntlCalls = 0;
     std::vector<std::pair<int, unsigned long>> fdFlags;
     bool mkdirFail = false;
     bool capgetFail = false;
@@ -132,6 +141,12 @@ struct SubspawnMock {
     bool setNoNewPrivsFail = false;
     int setNoNewPrivsCalls = 0;
     int bootstrapListenFd = -1;
+    bool getsocknameFail = false;
+    bool wrongListenFamily = false;
+    bool unterminatedListenPath = false;
+    bool wrongListenPath = false;
+    uint32_t listenPathUid = TEST_APP_UID;
+    bool setNameFail = false;
     bool encapsOpenFail = false;
     int encapsOpenCalls = 0;
     int encapsFd = -1;
@@ -160,6 +175,9 @@ struct SubspawnMock {
     ChildLoop childLoop = nullptr;
     int envClearCalls = 0;
     int startChildCalls = 0;
+    int agentIdCalls = 0;
+    int selfTokenCalls = 0;
+    uint64_t selfToken = 0;
     bool checkExit = true;
     std::string checkExitAtStart;
     std::map<std::string, int32_t> childFds;
@@ -192,6 +210,29 @@ static void SaveEnvironment(const std::string &key)
 // reserved-identifier and naming checks do not apply to them.
 // NOLINTBEGIN(bugprone-reserved-identifier, readability-identifier-naming)
 extern "C" {
+int __real_SetresuidStub(uid_t ruid, uid_t euid, uid_t suid);
+int __real_SetresgidStub(gid_t rgid, gid_t egid, gid_t sgid);
+
+int __wrap_SetresuidStub(uid_t ruid, uid_t euid, uid_t suid)
+{
+    ++g_subspawnMock.uidCalls;
+    if (g_subspawnMock.uidError != 0) {
+        errno = g_subspawnMock.uidError;
+        return -1;
+    }
+    return __real_SetresuidStub(ruid, euid, suid);
+}
+
+int __wrap_SetresgidStub(gid_t rgid, gid_t egid, gid_t sgid)
+{
+    ++g_subspawnMock.gidCalls;
+    if (g_subspawnMock.gidError != 0) {
+        errno = g_subspawnMock.gidError;
+        return -1;
+    }
+    return __real_SetresgidStub(rgid, egid, sgid);
+}
+
 int __real_socket(int domain, int type, int protocol);
 int __real_getsockname(int fd, struct sockaddr *address, socklen_t *length);
 int __real_bind(int fd, const struct sockaddr *addr, socklen_t len);
@@ -228,13 +269,24 @@ int __wrap_getsockname(int fd, struct sockaddr *address, socklen_t *length)
     if (g_subspawnMock.bootstrapListenFd < 0 || fd != g_subspawnMock.bootstrapListenFd) {
         return __real_getsockname(fd, address, length);
     }
+    if (g_subspawnMock.getsocknameFail) {
+        errno = EBADF;
+        return -1;
+    }
     if (address == nullptr || length == nullptr || *length < sizeof(sockaddr_un)) {
         errno = EINVAL;
         return -1;
     }
     auto *unixAddress = reinterpret_cast<sockaddr_un *>(address);
-    unixAddress->sun_family = AF_UNIX;
-    const std::string path = SUBSPAWN_SOCKET_PREFIX + std::to_string(TEST_APP_UID);
+    unixAddress->sun_family = g_subspawnMock.wrongListenFamily ? AF_INET : AF_UNIX;
+    if (g_subspawnMock.unterminatedListenPath) {
+        return memset_s(unixAddress->sun_path, sizeof(unixAddress->sun_path), 'x', sizeof(unixAddress->sun_path)) == EOK
+                   ? 0
+                   : -1;
+    }
+    const std::string path =
+        SUBSPAWN_SOCKET_PREFIX +
+        std::to_string(g_subspawnMock.wrongListenPath ? TEST_APP_UID + 1 : g_subspawnMock.listenPathUid);
     *length = sizeof(sockaddr_un);
     return strcpy_s(unixAddress->sun_path, sizeof(unixAddress->sun_path), path.c_str()) == EOK ? 0 : -1;
 }
@@ -344,6 +396,10 @@ int __wrap_execv(const char *path, char *const argv[])
 
 int __wrap_prctl(int option, ...)
 {
+    if (option == PR_SET_NAME && g_subspawnMock.setNameFail) {
+        errno = EPERM;
+        return -1;
+    }
     if (option == PR_GET_NO_NEW_PRIVS) {
         return g_subspawnMock.noNewPrivs;
     }
@@ -419,6 +475,19 @@ int __wrap_setsockcreatecon(const char *context)
 #endif
 }  // extern "C"
 
+extern "C" void SetAgentIdFromMsg(const AppSpawningCtx *property)
+{
+    (void)property;
+    ++g_subspawnMock.agentIdCalls;
+}
+
+extern "C" int __wrap_SetSelfTokenID(uint64_t tokenId)
+{
+    ++g_subspawnMock.selfTokenCalls;
+    g_subspawnMock.selfToken = tokenId;
+    return 0;
+}
+
 static ssize_t MockWrite(int fd, const void *buf, size_t count)
 {
     bool selected = g_subspawnMock.writeFd < 0 || fd == g_subspawnMock.writeFd;
@@ -445,6 +514,7 @@ static ssize_t MockWrite(int fd, const void *buf, size_t count)
 
 static int MockFcntl(int fd, int flag, unsigned long arg)
 {
+    ++g_subspawnMock.fcntlCalls;
     if (g_subspawnMock.fcntlFail || (flag == g_subspawnMock.fcntlFailCommand &&
         (g_subspawnMock.fcntlFailFd < 0 || fd == g_subspawnMock.fcntlFailFd))) {
         return -1;
@@ -538,6 +608,8 @@ public:
     static void TearDownTestCase() {}
     void SetUp()
     {
+        savedManagerStartInfo_ = *GetSubspawnStartInfo();
+        savedManagerStartResult_ = SubspawnGetStartResult();
         g_subspawnMock = SubspawnMock();
         g_trackFds = true;
         g_startInfo = {};
@@ -557,9 +629,12 @@ public:
     }
     void TearDown()
     {
+        *const_cast<SubspawnStartInfo *>(GetSubspawnStartInfo()) = savedManagerStartInfo_;
+        SubspawnSetStartResult(savedManagerStartResult_);
         UpdateFcntlFunc(nullptr, -1);
         UpdateMemfdCreateFunc(nullptr);
         UpdateWriteFunc(nullptr);
+        UpdateWaitpidFunc(nullptr);
         UpdateMallocFunc(nullptr);
         UpdateOpenFunc(nullptr);
         SetIoctlResult(0);
@@ -586,6 +661,10 @@ public:
         GTEST_LOG_(INFO) << info->test_suite_name() << "." << info->name() << " end";
         APPSPAWN_LOGI("%{public}s.%{public}s end", info->test_suite_name(), info->name());
     }
+
+private:
+    SubspawnStartInfo savedManagerStartInfo_ = {};
+    int savedManagerStartResult_ = 0;
 };
 
 /**
@@ -1635,6 +1714,15 @@ HWTEST_F(SubspawnAdapterTest, SubspawnEncapsPropagatesDeviceErrors, TestSize.Lev
     mgr.content.mode = MODE_FOR_SUB_SPAWN;
     EXPECT_EQ(SpawnSetEncapsPermissions(&mgr, spawn), 0);
     EXPECT_EQ(g_subspawnMock.encapsOpenCalls, 3);
+    mgr.content.mode = MODE_FOR_NWEB_SPAWN;
+    EXPECT_EQ(SpawnSetEncapsPermissions(&mgr, spawn), 0);
+    EXPECT_EQ(g_subspawnMock.encapsOpenCalls, 3);
+    mgr.content.mode = MODE_FOR_NATIVE_SPAWN;
+    EXPECT_EQ(SpawnSetEncapsPermissions(&mgr, spawn), 0);
+    mgr.content.mode = MODE_FOR_HYBRID_SPAWN;
+    EXPECT_EQ(SpawnSetEncapsPermissions(&mgr, spawn), 0);
+    EXPECT_EQ(g_subspawnMock.encapsOpenCalls, 5);
+    mgr.content.mode = MODE_FOR_SUB_SPAWN;
 
     g_subspawnMock.encapsOpenFail = false;
     SetIoctlResult(-1);
@@ -2093,5 +2181,784 @@ HWTEST_F(SubspawnAdapterTest, ChildProcessorRejectsNullClientAndSkipsUnsupported
     EXPECT_EQ(g_subspawnMock.startChildCalls, 0);
     EXPECT_EQ(g_subspawnMock.envClearCalls, 0);
     EXPECT_EQ(getenv(APPSPAWN_CHECK_EXIT), nullptr);
+}
+
+struct BootstrapDescriptors {
+    int ready[2] = {-1, -1};
+    int message = -1;
+    int listener = -1;
+};
+
+static bool CreateBootstrapDescriptors(BootstrapDescriptors &fds)
+{
+    AppSpawnMsgNode message = {};
+    message.msgHeader.msgLen = sizeof(AppSpawnMsg);
+    if (pipe(fds.ready) != 0) {
+        return false;
+    }
+    if (__real_fcntl(fds.ready[0], F_SETFL, O_NONBLOCK) != 0) {
+        return false;
+    }
+    fds.message = CreateMessageFd(&message);
+    fds.listener = socket(AF_UNIX, SOCK_STREAM, 0);
+    g_subspawnMock.uidOverride = TEST_APP_UID;
+    g_subspawnMock.bootstrapListenFd = fds.listener;
+    return fds.message >= 0 && fds.listener >= 0;
+}
+
+static int ParseBootstrapArgument(std::string text, std::string option = "-subspawn-fds", int argc = 5)
+{
+    char program[] = "subspawn";
+    char modeOption[] = "-mode";
+    char mode[] = "subspawn";
+    char *argv[] = {program, modeOption, mode, &option[0], &text[0], nullptr};
+    return SubspawnEarlyParse(argc, argv);
+}
+
+static std::string BootstrapArgument(const BootstrapDescriptors &fds, uint32_t length = sizeof(AppSpawnMsg),
+                                     uint32_t uid = TEST_APP_UID)
+{
+    return std::to_string(fds.ready[1]) + ":" + std::to_string(fds.message) + ":" + std::to_string(fds.listener) + ":" +
+           std::to_string(length) + ":" + std::to_string(uid);
+}
+
+/*
+ * @tc.name: SubspawnEarlyParse_001
+ * @tc.desc: Reject malformed decimal fields, overflow, separators and bootstrap options.
+ * @tc.type: SECU
+ * @tc.require: issue2268
+ */
+HWTEST_F(SubspawnAdapterTest, SubspawnEarlyParse_001, TestSize.Level2)
+{
+    BootstrapDescriptors fds;
+    ASSERT_TRUE(CreateBootstrapDescriptors(fds));
+    const std::string valid = BootstrapArgument(fds);
+    ASSERT_EQ(ParseBootstrapArgument(valid), 0);
+    EXPECT_EQ(ParseBootstrapArgument(valid, "-other"), -1);
+    EXPECT_EQ(ParseBootstrapArgument(valid, "-subspawn-fds", 4), -1);
+    const std::string suffix = valid.substr(valid.find(':'));
+    std::vector<std::string> invalid = {"",
+                                        "-" + valid,
+                                        "+" + valid,
+                                        " " + valid,
+                                        valid.substr(0, valid.find(':')) + "," + suffix.substr(1),
+                                        valid.substr(0, valid.rfind(':') + 1),
+                                        valid + ":0",
+                                        "4294967296" + suffix,
+                                        "999999999999999999999999999999" + suffix};
+    for (const std::string &text : invalid) {
+        SCOPED_TRACE(text);
+        g_subspawnMock.fcntlCalls = 0;
+        EXPECT_EQ(ParseBootstrapArgument(text), -1);
+        EXPECT_EQ(g_subspawnMock.fcntlCalls, 0);
+    }
+}
+
+/*
+ * @tc.name: SubspawnEarlyParse_002
+ * @tc.desc: Reject duplicate or overflowing descriptors, invalid lengths and wrong application identities.
+ * @tc.type: SECU
+ * @tc.require: issue2268
+ */
+HWTEST_F(SubspawnAdapterTest, SubspawnEarlyParse_002, TestSize.Level2)
+{
+    BootstrapDescriptors fds;
+    ASSERT_TRUE(CreateBootstrapDescriptors(fds));
+    const std::string length = std::to_string(sizeof(AppSpawnMsg));
+    for (const char *prefix : {"2147483648:2:3:", "1:2147483648:3:", "1:2:2147483648:", "1:1:3:", "1:2:1:", "1:2:2:"}) {
+        SCOPED_TRACE(prefix);
+        g_subspawnMock.fcntlCalls = 0;
+        EXPECT_EQ(ParseBootstrapArgument(prefix + length + ":20010029"), -1);
+        EXPECT_EQ(g_subspawnMock.fcntlCalls, 0);
+    }
+    for (uint32_t size :
+         {0U, static_cast<uint32_t>(sizeof(AppSpawnMsg) - 1), static_cast<uint32_t>(MAX_MSG_TOTAL_LENGTH)}) {
+        SCOPED_TRACE(size);
+        g_subspawnMock.fcntlCalls = 0;
+        EXPECT_EQ(ParseBootstrapArgument(BootstrapArgument(fds, size)), -1);
+        EXPECT_EQ(g_subspawnMock.fcntlCalls, 0);
+    }
+    g_subspawnMock.fcntlCalls = 0;
+    g_subspawnMock.uidOverride = 0;
+    g_subspawnMock.listenPathUid = 0;
+    EXPECT_EQ(ParseBootstrapArgument(BootstrapArgument(fds, sizeof(AppSpawnMsg), 0)), -1);
+    EXPECT_EQ(g_subspawnMock.fcntlCalls, 0);
+    g_subspawnMock.uidOverride = TEST_APP_UID;
+    g_subspawnMock.listenPathUid = TEST_APP_UID + 1;
+    EXPECT_EQ(ParseBootstrapArgument(BootstrapArgument(fds, sizeof(AppSpawnMsg), TEST_APP_UID + 1)), -1);
+    EXPECT_EQ(g_subspawnMock.fcntlCalls, 0);
+}
+
+/*
+ * @tc.name: SubspawnEarlyParse_003
+ * @tc.desc: Accept a sealed bootstrap message and report readiness once through the inherited pipe.
+ * @tc.type: FUNC
+ * @tc.require: issue2268
+ */
+HWTEST_F(SubspawnAdapterTest, SubspawnEarlyParse_003, TestSize.Level1)
+{
+    BootstrapDescriptors fds;
+    ASSERT_TRUE(CreateBootstrapDescriptors(fds));
+    ASSERT_EQ(ParseBootstrapArgument(BootstrapArgument(fds)), 0);
+    const SubspawnStartInfo *start = GetSubspawnStartInfo();
+    EXPECT_EQ(start->memFd, fds.message);
+    EXPECT_EQ(start->listenFd, fds.listener);
+    EXPECT_EQ(start->uid, TEST_APP_UID);
+    EXPECT_STREQ(start->socketName, "/data/service/el1/startup/subspawn_20010029");
+    g_subspawnMock.writeFd = fds.ready[1];
+    g_subspawnMock.writeEintrTimes = 1;
+    SubspawnSetStartResult(APPSPAWN_SUBSPAWN_PRELOAD_FAILED);
+    SubspawnNotifyReady(SubspawnGetStartResult());
+    int result = 0;
+    ASSERT_EQ(read(fds.ready[0], &result, sizeof(result)), static_cast<ssize_t>(sizeof(result)));
+    EXPECT_EQ(result, APPSPAWN_SUBSPAWN_PRELOAD_FAILED);
+    EXPECT_EQ(start->pipeFd, -1);
+    EXPECT_EQ(read(fds.ready[0], &result, sizeof(result)), 0);
+    SubspawnNotifyReady(0);
+    EXPECT_EQ(start->pipeFd, -1);
+}
+
+/*
+ * @tc.name: SubspawnEarlyParse_004
+ * @tc.desc: Reject invalid pipe flags, non-FIFO descriptors and read-only pipe endpoints.
+ * @tc.type: SECU
+ * @tc.require: issue2268
+ */
+HWTEST_F(SubspawnAdapterTest, SubspawnEarlyParse_004, TestSize.Level2)
+{
+    BootstrapDescriptors fds;
+    ASSERT_TRUE(CreateBootstrapDescriptors(fds));
+    for (int command : {F_GETFD, F_GETFL}) {
+        SCOPED_TRACE(command);
+        g_subspawnMock.fcntlFailCommand = command;
+        g_subspawnMock.fcntlFailFd = fds.ready[1];
+        EXPECT_EQ(ParseBootstrapArgument(BootstrapArgument(fds)), -1);
+    }
+    g_subspawnMock.fcntlFailCommand = -1;
+    std::swap(fds.ready[0], fds.ready[1]);
+    EXPECT_EQ(ParseBootstrapArgument(BootstrapArgument(fds)), -1);
+    std::swap(fds.ready[0], fds.ready[1]);
+    const int writeFd = fds.ready[1];
+    fds.ready[1] = fds.listener;
+    fds.listener = writeFd;
+    EXPECT_EQ(ParseBootstrapArgument(BootstrapArgument(fds)), -1);
+    fds.ready[1] = INT_MAX;
+    EXPECT_EQ(ParseBootstrapArgument(BootstrapArgument(fds)), -1);
+}
+
+/*
+ * @tc.name: SubspawnEarlyParse_005
+ * @tc.desc: Reject missing memfd seals and a sealed message whose size differs from the argument.
+ * @tc.type: SECU
+ * @tc.require: issue2268
+ */
+HWTEST_F(SubspawnAdapterTest, SubspawnEarlyParse_005, TestSize.Level2)
+{
+    BootstrapDescriptors fds;
+    ASSERT_TRUE(CreateBootstrapDescriptors(fds));
+    g_subspawnMock.fcntlFailCommand = F_GET_SEALS;
+    g_subspawnMock.fcntlFailFd = fds.message;
+    EXPECT_EQ(ParseBootstrapArgument(BootstrapArgument(fds)), -1);
+    g_subspawnMock.fcntlFailCommand = -1;
+    EXPECT_EQ(ParseBootstrapArgument(BootstrapArgument(fds, sizeof(AppSpawnMsg) + 1)), -1);
+    fds.message = memfd_create("subspawn-unsealed-test", MFD_ALLOW_SEALING);
+    ASSERT_GE(fds.message, 0);
+    EXPECT_EQ(ParseBootstrapArgument(BootstrapArgument(fds)), -1);
+}
+
+/*
+ * @tc.name: SubspawnEarlyParse_006
+ * @tc.desc: Reject listener lookup failures, wrong families, unterminated paths and another UID's socket.
+ * @tc.type: SECU
+ * @tc.require: issue2268
+ */
+HWTEST_F(SubspawnAdapterTest, SubspawnEarlyParse_006, TestSize.Level2)
+{
+    BootstrapDescriptors fds;
+    ASSERT_TRUE(CreateBootstrapDescriptors(fds));
+    for (bool *failure : {&g_subspawnMock.getsocknameFail, &g_subspawnMock.wrongListenFamily,
+                          &g_subspawnMock.unterminatedListenPath, &g_subspawnMock.wrongListenPath}) {
+        *failure = true;
+        EXPECT_EQ(ParseBootstrapArgument(BootstrapArgument(fds)), -1);
+        *failure = false;
+    }
+    EXPECT_EQ(ParseBootstrapArgument(BootstrapArgument(fds)), 0);
+}
+
+/*
+ * @tc.name: SubspawnSetProcessName_001
+ * @tc.desc: Validate content and buffer sizes, format the per-user name and propagate prctl failure.
+ * @tc.type: FUNC
+ * @tc.require: issue2268
+ */
+HWTEST_F(SubspawnAdapterTest, SubspawnSetProcessName_001, TestSize.Level2)
+{
+    BootstrapDescriptors fds;
+    ASSERT_TRUE(CreateBootstrapDescriptors(fds));
+    ASSERT_EQ(ParseBootstrapArgument(BootstrapArgument(fds)), 0);
+    EXPECT_EQ(SubspawnSetProcessName(nullptr), APPSPAWN_SUBSPAWN_PRESET_FAILED);
+    AppSpawnContent content = {};
+    EXPECT_EQ(SubspawnSetProcessName(&content), APPSPAWN_SUBSPAWN_PRESET_FAILED);
+    content.mode = MODE_FOR_SUB_SPAWN;
+    EXPECT_EQ(SubspawnSetProcessName(&content), APPSPAWN_SUBSPAWN_PRESET_FAILED);
+    char name[APP_LEN_PROC_NAME] = {};
+    content.longProcName = name;
+    content.longProcNameLen = 0;
+    EXPECT_EQ(SubspawnSetProcessName(&content), APPSPAWN_SUBSPAWN_PRESET_FAILED);
+    content.longProcNameLen = 1;
+    EXPECT_EQ(SubspawnSetProcessName(&content), APPSPAWN_SUBSPAWN_PRESET_FAILED);
+    content.longProcNameLen = sizeof(name);
+    g_subspawnMock.setNameFail = true;
+    EXPECT_EQ(SubspawnSetProcessName(&content), APPSPAWN_SUBSPAWN_PRESET_FAILED);
+    g_subspawnMock.setNameFail = false;
+    EXPECT_EQ(SubspawnSetProcessName(&content), 0);
+    EXPECT_STREQ(name, "subspawn_10029");
+}
+
+class SubspawnServiceTest : public SubspawnAdapterTest {
+public:
+    void SetUp() override
+    {
+        SubspawnAdapterTest::SetUp();
+        ownsMgr_ = GetAppSpawnMgr() == nullptr;
+        mgr_ = CreateAppSpawnMgr(MODE_FOR_APP_SPAWN);
+        ASSERT_NE(mgr_, nullptr);
+        savedMode_ = mgr_->content.mode;
+        savedName_ = mgr_->content.longProcName;
+        mgr_->content.mode = MODE_FOR_APP_SPAWN;
+        mgr_->content.longProcName = const_cast<char *>(APPSPAWN_SERVER_NAME);
+    }
+
+    void TearDown() override
+    {
+        if (mgr_ != nullptr) {
+            mgr_->content.mode = MODE_FOR_APP_SPAWN;
+        }
+        SubspawnAdapterTest::TearDown();
+        if (mgr_ != nullptr) {
+            mgr_->content.mode = savedMode_;
+            mgr_->content.longProcName = savedName_;
+            if (ownsMgr_) {
+                DeleteAppSpawnMgr(mgr_);
+            }
+        }
+    }
+
+protected:
+    AppSpawnMgr *mgr_ = nullptr;
+
+private:
+    bool ownsMgr_ = false;
+    RunMode savedMode_ = MODE_FOR_APP_SPAWN;
+    char *savedName_ = nullptr;
+};
+
+/*
+ * @tc.name: OnConnectionUserCheck_001
+ * @tc.desc: Subspawn accepts only control peers; shared standard modes retain their trusted UID list.
+ * @tc.type: SECU
+ * @tc.require: issue2268
+ */
+HWTEST_F(SubspawnServiceTest, OnConnectionUserCheck_001, TestSize.Level2)
+{
+    mgr_->content.mode = MODE_FOR_SUB_SPAWN;
+    EXPECT_TRUE(OnConnectionUserCheck(0));
+    EXPECT_TRUE(OnConnectionUserCheck(5523));
+    for (uid_t uid : {2000U, 3350U, 1090U, TEST_APP_UID}) {
+        SCOPED_TRACE(uid);
+        EXPECT_FALSE(OnConnectionUserCheck(uid));
+    }
+    for (RunMode mode : {MODE_FOR_APP_SPAWN, MODE_FOR_NWEB_SPAWN, MODE_FOR_NATIVE_SPAWN, MODE_FOR_CJAPP_SPAWN,
+                         MODE_FOR_HYBRID_SPAWN}) {
+        SCOPED_TRACE(mode);
+        mgr_->content.mode = mode;
+        for (uid_t uid : {0U, 5523U, 3350U, 1090U}) {
+            EXPECT_TRUE(OnConnectionUserCheck(uid));
+        }
+        EXPECT_FALSE(OnConnectionUserCheck(TEST_APP_UID));
+    }
+}
+
+/*
+ * @tc.name: SetProcessName_001
+ * @tc.desc: CREATE derives the subspawn name from the application UID and rejects missing DAC information.
+ * @tc.type: FUNC
+ * @tc.require: issue2268
+ */
+HWTEST_F(SubspawnAdapterTest, SetProcessName_001, TestSize.Level1)
+{
+    AppSpawnTestHelper helper;
+    AppSpawnMgr mgr;
+    InitSubspawnMgr(mgr, MODE_FOR_APP_SPAWN);
+    char name[APP_LEN_PROC_NAME] = {};
+    mgr.content.longProcName = name;
+    mgr.content.longProcNameLen = sizeof(name);
+    auto *property = CreateSubspawnProperty(helper, MSG_SUBSPAWN_CREATE);
+    auto *missingDac = CreateSubspawnProperty(helper, MSG_SUBSPAWN_CREATE, false);
+    ASSERT_NE(property, nullptr);
+    ASSERT_NE(missingDac, nullptr);
+    EXPECT_EQ(SetProcessName(&mgr, property), 0);
+    EXPECT_STREQ(name, "subspawn_10029");
+    EXPECT_EQ(SetProcessName(&mgr, missingDac), APPSPAWN_TLV_NONE);
+    EXPECT_EQ(SetSchedPriority(&mgr, property), 0);
+}
+
+/*
+ * @tc.name: SetInheritedFdsCloseOnExec_001
+ * @tc.desc: A descriptor-directory close failure propagates instead of allowing exec.
+ * @tc.type: RELI
+ * @tc.require: issue2268
+ */
+HWTEST_F(SubspawnAdapterTest, SetInheritedFdsCloseOnExec_001, TestSize.Level2)
+{
+    g_subspawnMock.closedirFail = true;
+    EXPECT_EQ(SetInheritedFdsCloseOnExec(nullptr, 0), APPSPAWN_SUBSPAWN_PRESET_FAILED);
+}
+
+struct RegisteredHook {
+    AppSpawnHookStage stage;
+    int priority;
+    AppSpawnHook callback = nullptr;
+    int count = 0;
+};
+
+static int RunRegisteredHook(AppSpawnHookStage stage, int priority, AppSpawnMgr *mgr, AppSpawningCtx *property)
+{
+    RegisteredHook match{stage, priority};
+    HookMgrTraversal(GetAppSpawnHookMgr(), &match, [](const HOOK_INFO *info, void *cookie) {
+        auto *hook = static_cast<RegisteredHook *>(cookie);
+        if (info->stage == hook->stage && info->prio == hook->priority) {
+            hook->callback = reinterpret_cast<AppSpawnHook>(info->hookCookie);
+            ++hook->count;
+        }
+    });
+    EXPECT_EQ(match.count, 1);
+    EXPECT_NE(match.callback, nullptr);
+    return match.count == 1 && match.callback != nullptr ? match.callback(mgr, property) : -1;
+}
+
+/*
+ * @tc.name: SpawnInitSubspawnEnv_001
+ * @tc.desc: Require all bootstrap descriptors and the matching reply pipe before changing the process environment.
+ * @tc.type: SECU
+ * @tc.require: issue2268
+ */
+HWTEST_F(SubspawnAdapterTest, SpawnInitSubspawnEnv_001, TestSize.Level2)
+{
+    AppSpawnTestHelper helper;
+    AppSpawnMgr mgr;
+    InitSubspawnMgr(mgr, MODE_FOR_APP_SPAWN);
+    char name[APP_LEN_PROC_NAME] = {};
+    mgr.content.longProcName = name;
+    mgr.content.longProcNameLen = sizeof(name);
+    auto *property = CreateSubspawnProperty(helper, MSG_SUBSPAWN_CREATE);
+    ASSERT_NE(property, nullptr);
+    const int memIndex = SUBSPAWN_MEM_FD_INDEX;
+    const int pipeIndex = SUBSPAWN_PIPE_FD_INDEX;
+    const int listenIndex = SUBSPAWN_LISTEN_FD_INDEX;
+    BootstrapDescriptors fds;
+    ASSERT_TRUE(CreateBootstrapDescriptors(fds));
+    property->subspawnFds[memIndex] = fds.message;
+    property->subspawnFds[pipeIndex] = fds.ready[1];
+    property->subspawnFds[listenIndex] = fds.listener;
+    property->forkCtx.fd[1] = fds.ready[1];
+    // Fail naming immediately after the descriptor guard, before environment or identity operations.
+    g_subspawnMock.setNameFail = true;
+    for (int index : {memIndex, pipeIndex, listenIndex}) {
+        SCOPED_TRACE(index);
+        const int fd = property->subspawnFds[index];
+        property->subspawnFds[index] = -1;
+        EXPECT_EQ(RunRegisteredHook(STAGE_CREATE_SUBSPAWN_EXECUTE, HOOK_PRIO_HIGHEST, &mgr, property),
+                  APPSPAWN_SUBSPAWN_PRESET_FAILED);
+        property->subspawnFds[index] = fd;
+    }
+    property->forkCtx.fd[1] = fds.ready[0];
+    EXPECT_EQ(RunRegisteredHook(STAGE_CREATE_SUBSPAWN_EXECUTE, HOOK_PRIO_HIGHEST, &mgr, property),
+              APPSPAWN_SUBSPAWN_PRESET_FAILED);
+    property->forkCtx.fd[1] = fds.ready[1];
+    mgr.content.mode = MODE_FOR_SUB_SPAWN;
+    EXPECT_EQ(RunRegisteredHook(STAGE_CREATE_SUBSPAWN_EXECUTE, HOOK_PRIO_HIGHEST, &mgr, property),
+              APPSPAWN_SUBSPAWN_PRESET_FAILED);
+    mgr.content.mode = MODE_FOR_APP_SPAWN;
+    EXPECT_EQ(RunRegisteredHook(STAGE_CREATE_SUBSPAWN_EXECUTE, HOOK_PRIO_HIGHEST, &mgr, property), EPERM);
+}
+
+/*
+ * @tc.name: SetAppAgentId_001
+ * @tc.desc: Shared app/native/subspawn modes dispatch agent identity exactly once when no-share-fs is enabled.
+ * @tc.type: FUNC
+ * @tc.require: issue2268
+ */
+HWTEST_F(SubspawnAdapterTest, SetAppAgentId_001, TestSize.Level1)
+{
+    const bool previous = IsNoShareFsEnable();
+    AppSpawnMgr mgr;
+    InitSubspawnMgr(mgr, MODE_FOR_SUB_SPAWN);
+    AppSpawningCtx property = {};
+    SetNoShareFsEnable(false);
+    EXPECT_EQ(SetAppAgentId(&mgr, &property), 0);
+    EXPECT_EQ(g_subspawnMock.agentIdCalls, 0);
+    SetNoShareFsEnable(true);
+    const struct {
+        RunMode mode;
+        int expectedCalls;
+    } cases[] = {{MODE_FOR_APP_SPAWN, 1},  {MODE_FOR_NATIVE_SPAWN, 1}, {MODE_FOR_SUB_SPAWN, 1},
+                 {MODE_FOR_NWEB_SPAWN, 0}, {MODE_FOR_CJAPP_SPAWN, 0},  {MODE_FOR_HYBRID_SPAWN, 0}};
+    for (const auto &item : cases) {
+        SCOPED_TRACE(item.mode);
+        mgr.content.mode = item.mode;
+        g_subspawnMock.agentIdCalls = 0;
+        EXPECT_EQ(SetAppAgentId(&mgr, &property), 0);
+        EXPECT_EQ(g_subspawnMock.agentIdCalls, item.expectedCalls);
+    }
+    SetNoShareFsEnable(previous);
+}
+
+/*
+ * @tc.name: SetAppSandboxProperty_001
+ * @tc.desc: Instance FORK skips rebuilding its inherited sandbox; CREATE requires isolated sandbox flags.
+ * @tc.type: SECU
+ * @tc.require: issue2268
+ */
+HWTEST_F(SubspawnAdapterTest, SetAppSandboxProperty_001, TestSize.Level2)
+{
+    AppSpawnTestHelper helper;
+    AppSpawnMgr mgr;
+    InitSubspawnMgr(mgr, MODE_FOR_SUB_SPAWN);
+    auto *property = CreateSubspawnProperty(helper, MSG_SUBSPAWN_CREATE);
+    ASSERT_NE(property, nullptr);
+    EXPECT_EQ(RunRegisteredHook(STAGE_CREATE_SUBSPAWN_EXECUTE, HOOK_PRIO_SANDBOX, &mgr, property), 0);
+    mgr.content.mode = MODE_FOR_APP_SPAWN;
+    EXPECT_EQ(RunRegisteredHook(STAGE_CREATE_SUBSPAWN_EXECUTE, HOOK_PRIO_SANDBOX, &mgr, property),
+              APPSPAWN_SANDBOX_INVALID);
+    ASSERT_EQ(SetAppSpawnMsgFlag(property->message, TLV_MSG_FLAGS, APP_FLAGS_ISOLATED_SANDBOX_TYPE), 0);
+    ASSERT_EQ(SetAppSpawnMsgFlag(property->message, TLV_MSG_FLAGS, APP_FLAGS_NO_SANDBOX), 0);
+    EXPECT_EQ(RunRegisteredHook(STAGE_CREATE_SUBSPAWN_EXECUTE, HOOK_PRIO_SANDBOX, &mgr, property), 0);
+    property->message->msgHeader.msgType = MSG_APP_SPAWN;
+    EXPECT_EQ(RunRegisteredHook(STAGE_CREATE_SUBSPAWN_EXECUTE, HOOK_PRIO_SANDBOX, &mgr, property), 0);
+    EXPECT_EQ(RunRegisteredHook(STAGE_CREATE_SUBSPAWN_EXECUTE, HOOK_PRIO_SANDBOX, &mgr, nullptr), -1);
+    EXPECT_EQ(RunRegisteredHook(STAGE_CREATE_SUBSPAWN_EXECUTE, HOOK_PRIO_SANDBOX, nullptr, property), -1);
+}
+
+/*
+ * @tc.name: SetAppAccessToken_001
+ * @tc.desc: In-instance FORK retains the inherited token, while standard modes set the requested token.
+ * @tc.type: SECU
+ * @tc.require: issue2268
+ */
+HWTEST_F(SubspawnAdapterTest, SetAppAccessToken_001, TestSize.Level1)
+{
+    AppSpawnTestHelper helper;
+    AppSpawnMgr mgr;
+    InitSubspawnMgr(mgr, MODE_FOR_SUB_SPAWN);
+    auto *property = CreateSubspawnProperty(helper, MSG_APP_SPAWN);
+    ASSERT_NE(property, nullptr);
+    EXPECT_EQ(SetAppAccessToken(&mgr, property), 0);
+    EXPECT_EQ(g_subspawnMock.selfTokenCalls, 0);
+    for (RunMode mode : {MODE_FOR_APP_SPAWN, MODE_FOR_NWEB_SPAWN, MODE_FOR_NATIVE_SPAWN, MODE_FOR_CJAPP_SPAWN,
+                         MODE_FOR_HYBRID_SPAWN}) {
+        SCOPED_TRACE(mode);
+        mgr.content.mode = mode;
+        g_subspawnMock.selfTokenCalls = 0;
+        EXPECT_EQ(SetAppAccessToken(&mgr, property), 0);
+        EXPECT_EQ(g_subspawnMock.selfTokenCalls, 1);
+        EXPECT_EQ(g_subspawnMock.selfToken, 0x12345678U);
+    }
+    mgr.content.mode = MODE_FOR_APP_SPAWN;
+    property->message->msgHeader.msgType = MSG_SUBSPAWN_CREATE;
+    EXPECT_EQ(SetAppSelinuxCon(&mgr, property), 0);
+    g_subspawnMock.selfTokenCalls = 0;
+    EXPECT_EQ(SetAppAccessToken(&mgr, property), 0);
+    EXPECT_EQ(g_subspawnMock.selfTokenCalls, 1);
+}
+
+/*
+ * @tc.name: SubspawnHookStage_001
+ * @tc.desc: Reject stages outside the supported hook range before registering or dispatching a hook.
+ * @tc.type: FUNC
+ * @tc.require: issue2268
+ */
+HWTEST_F(SubspawnAdapterTest, SubspawnHookStage_001, TestSize.Level2)
+{
+    AppSpawnTestHelper helper;
+    AppSpawnMgr mgr;
+    InitSubspawnMgr(mgr, MODE_FOR_APP_SPAWN);
+    auto *property = CreateSubspawnProperty(helper, MSG_SUBSPAWN_CREATE);
+    ASSERT_NE(property, nullptr);
+    for (AppSpawnHookStage stage : {static_cast<AppSpawnHookStage>(STAGE_PARENT_PRE_FORK - 1), STAGE_MAX}) {
+        SCOPED_TRACE(stage);
+        EXPECT_EQ(AddAppSpawnHook(stage, HOOK_PRIO_COMMON, ValidateInstanceSpawn), APPSPAWN_ARG_INVALID);
+        EXPECT_EQ(AppSpawnHookExecute(stage, 0, &mgr.content, &property->client), APPSPAWN_ARG_INVALID);
+    }
+}
+
+/*
+ * @tc.name: RunBegetctlBootApp_001
+ * @tc.desc: An instance FORK must skip begetctl even when the request carries its boot flag.
+ * @tc.type: SECU
+ * @tc.require: issue2268
+ */
+HWTEST_F(SubspawnAdapterTest, RunBegetctlBootApp_001, TestSize.Level2)
+{
+    AppSpawnTestHelper helper;
+    auto *property = CreateSubspawnProperty(helper, MSG_APP_SPAWN);
+    ASSERT_NE(property, nullptr);
+    property->client.flags |= APP_BEGETCTL_BOOT;
+    AppSpawnMgr mgr;
+    InitSubspawnMgr(mgr, MODE_FOR_SUB_SPAWN);
+    EXPECT_EQ(RunBegetctlBootApp(&mgr, property), 0);
+    mgr.content.mode = MODE_FOR_APP_SPAWN;
+    EXPECT_EQ(RunBegetctlBootApp(&mgr, property), -1);
+}
+
+/*
+ * @tc.name: SubspawnModeChecks_001
+ * @tc.desc: Shared mode predicates reject absent contexts and distinguish CREATE from isolated instance FORK.
+ * @tc.type: SECU
+ * @tc.require: issue2268
+ */
+HWTEST_F(SubspawnAdapterTest, SubspawnModeChecks_001, TestSize.Level2)
+{
+    AppSpawnTestHelper helper;
+    AppSpawnMgr mgr;
+    InitSubspawnMgr(mgr, MODE_FOR_APP_SPAWN);
+    auto *property = CreateSubspawnProperty(helper, MSG_SUBSPAWN_CREATE);
+    ASSERT_NE(property, nullptr);
+    EXPECT_FALSE(IsSubSpawnMode(nullptr));
+    EXPECT_FALSE(IsSubspawnInstanceCreate(nullptr, property));
+    EXPECT_FALSE(IsSubspawnInstanceCreate(&mgr, nullptr));
+    EXPECT_TRUE(IsSubspawnInstanceCreate(&mgr, property));
+    EXPECT_FALSE(IsIsolatedSubSpawnMode(nullptr, property));
+    mgr.content.mode = MODE_FOR_SUB_SPAWN;
+    EXPECT_TRUE(IsSubSpawnMode(&mgr));
+    EXPECT_FALSE(IsSubspawnInstanceCreate(&mgr, property));
+    EXPECT_FALSE(IsIsolatedSubSpawnMode(&mgr, property));
+    ASSERT_EQ(SetAppSpawnMsgFlag(property->message, TLV_MSG_FLAGS, APP_FLAGS_ISOLATED_SANDBOX_TYPE), 0);
+    EXPECT_TRUE(IsIsolatedSubSpawnMode(&mgr, property));
+    mgr.content.mode = MODE_FOR_APP_SPAWN;
+    EXPECT_FALSE(IsSubSpawnMode(&mgr));
+    EXPECT_FALSE(IsIsolatedSubSpawnMode(&mgr, property));
+}
+
+/*
+ * @tc.name: SetAppUidGid_001
+ * @tc.desc: A failed setresgid returns errno and must not continue to setresuid.
+ * @tc.type: RELI
+ * @tc.require: issue2268
+ */
+HWTEST_F(SubspawnAdapterTest, SetAppUidGid_001, TestSize.Level2)
+{
+    AppSpawnTestHelper helper;
+    AppSpawnMgr mgr;
+    InitSubspawnMgr(mgr, MODE_FOR_APP_SPAWN);
+    auto *property = CreateSubspawnProperty(helper, MSG_SUBSPAWN_CREATE);
+    ASSERT_NE(property, nullptr);
+    auto *dac = static_cast<AppSpawnMsgDacInfo *>(GetAppProperty(property, TLV_DAC_INFO));
+    ASSERT_NE(dac, nullptr);
+    dac->appUid = TEST_APP_UID;
+    g_subspawnMock.gidError = EPERM;
+    EXPECT_EQ(SetAppUidGid(&mgr, property), EPERM);
+    EXPECT_EQ(g_subspawnMock.gidCalls, 1);
+    EXPECT_EQ(g_subspawnMock.uidCalls, 0);
+}
+
+/*
+ * @tc.name: SetAppUidGid_002
+ * @tc.desc: A failed setresuid propagates errno after GID setup succeeds.
+ * @tc.type: RELI
+ * @tc.require: issue2268
+ */
+HWTEST_F(SubspawnAdapterTest, SetAppUidGid_002, TestSize.Level2)
+{
+    AppSpawnTestHelper helper;
+    AppSpawnMgr mgr;
+    InitSubspawnMgr(mgr, MODE_FOR_APP_SPAWN);
+    auto *property = CreateSubspawnProperty(helper, MSG_SUBSPAWN_CREATE);
+    ASSERT_NE(property, nullptr);
+    auto *dac = static_cast<AppSpawnMsgDacInfo *>(GetAppProperty(property, TLV_DAC_INFO));
+    ASSERT_NE(dac, nullptr);
+    dac->appUid = TEST_APP_UID;
+    g_subspawnMock.uidError = EAGAIN;
+    EXPECT_EQ(SetAppUidGid(&mgr, property), EAGAIN);
+    EXPECT_EQ(g_subspawnMock.gidCalls, 1);
+    EXPECT_EQ(g_subspawnMock.uidCalls, 1);
+}
+
+namespace {
+constexpr int REAP_CHILD_EXIT_STATUS = 23;
+} // namespace
+
+// A child waits on a pipe so the parent can register it before allowing exit.
+class ReapChild {
+public:
+    bool Start()
+    {
+        if (pipe(fds_) != 0) {
+            return false;
+        }
+        pid_ = fork();
+        if (pid_ == 0) {
+            close(fds_[1]);
+            char value;
+            (void)read(fds_[0], &value, 1);
+            _exit(REAP_CHILD_EXIT_STATUS);
+        }
+        return pid_ > 0;
+    }
+    void Exit()
+    {
+        close(fds_[1]);
+        fds_[1] = -1;
+    }
+    pid_t Pid() const { return pid_; }
+    ~ReapChild()
+    {
+        if (fds_[1] >= 0) {
+            close(fds_[1]);
+        }
+        if (pid_ > 0) {
+            int status;
+            pid_t waited;
+            do {
+                waited = waitpid(pid_, &status, 0);
+            } while (waited < 0 && errno == EINTR);
+        }
+        if (fds_[0] >= 0) {
+            close(fds_[0]);
+        }
+    }
+private:
+    int fds_[2] = {-1, -1};
+    pid_t pid_ = -1;
+};
+
+/*
+ * @tc.name: ReapSubspawnProcess_001
+ * @tc.desc: A live child is retained; an exited child is reaped and its service record removed.
+ * @tc.type: RELI
+ * @tc.require: issue2268
+ */
+HWTEST_F(SubspawnServiceTest, ReapSubspawnProcess_001, TestSize.Level2)
+{
+    ReapChild child;
+    ASSERT_TRUE(child.Start());
+    auto *process = AddSubspawnProcess(child.Pid(), "com.example.reap", 0, false, 0);
+    ASSERT_NE(process, nullptr);
+    process->uid = getuid();
+    EXPECT_EQ(ReapSubspawnProcess(child.Pid()), 0);
+    EXPECT_NE(GetSubspawnProcess(child.Pid()), nullptr);
+    child.Exit();
+    // waitid observes the exit without consuming it; production waitpid must do the reaping.
+    siginfo_t info = {};
+    int observed;
+    do {
+        observed = waitid(P_PID, child.Pid(), &info, WEXITED | WNOWAIT);
+    } while (observed < 0 && errno == EINTR);
+    ASSERT_EQ(observed, 0);
+    EXPECT_EQ(ReapSubspawnProcess(child.Pid()), 1);
+    EXPECT_EQ(GetSubspawnProcess(child.Pid()), nullptr);
+    int status;
+    errno = 0;
+    EXPECT_EQ(waitpid(child.Pid(), &status, WNOHANG), -1);
+    EXPECT_EQ(errno, ECHILD);
+    EXPECT_EQ(ReapSubspawnProcess(child.Pid()), 0);
+}
+
+/*
+ * @tc.name: ProcessSignal_001
+ * @tc.desc: One SIGCHLD notification drains multiple exited subspawn children without zombies.
+ * @tc.type: RELI
+ * @tc.require: issue2268
+ */
+HWTEST_F(SubspawnServiceTest, ProcessSignal_001, TestSize.Level2)
+{
+    ReapChild children[2];
+    for (auto &child : children) {
+        ASSERT_TRUE(child.Start());
+        auto *process = AddSubspawnProcess(child.Pid(), "com.example.reap.batch", 0, false, 0);
+        ASSERT_NE(process, nullptr);
+        process->uid = getuid();
+        child.Exit();
+        siginfo_t info = {};
+        int result;
+        do {
+            result = waitid(P_PID, child.Pid(), &info, WEXITED | WNOWAIT);
+        } while (result < 0 && errno == EINTR);
+        ASSERT_EQ(result, 0);
+    }
+    signalfd_siginfo signal = {};
+    signal.ssi_signo = SIGCHLD;
+    signal.ssi_uid = getuid();
+    ProcessSignal(&signal);
+    for (auto &child : children) {
+        EXPECT_EQ(GetSubspawnProcess(child.Pid()), nullptr);
+        int status;
+        errno = 0;
+        EXPECT_EQ(waitpid(child.Pid(), &status, WNOHANG), -1);
+        EXPECT_EQ(errno, ECHILD);
+    }
+}
+
+#if defined(WITH_SELINUX) && defined(__MUSL__)
+/*
+ * @tc.name: SubspawnInstanceInit_001
+ * @tc.desc: Library load failure reports PRELOAD_FAILED and never enables the child request loop.
+ * @tc.type: RELI
+ * @tc.require: issue2268
+ */
+HWTEST_F(SubspawnAdapterTest, SubspawnInstanceInit_001, TestSize.Level2)
+{
+    AppSpawnTestHelper helper;
+    AppSpawnMgr mgr;
+    InitSubspawnMgr(mgr, MODE_FOR_SUB_SPAWN);
+    auto *property = CreateSubspawnPropertyWithPreload(helper,
+        "[{\"libPath\":[\"/lib\"],\"so\":[\"missing.so\"],\"ns\":\"sample\"}]");
+    ASSERT_NE(property, nullptr);
+    ASSERT_TRUE(PrepareStartMessage(property));
+    SetSubspawnLibraryLoadFailureForTest(true);
+    EXPECT_EQ(SubspawnInstanceInit(&mgr), APPSPAWN_SUBSPAWN_PRELOAD_FAILED);
+    EXPECT_EQ(g_subspawnMock.startResult, APPSPAWN_SUBSPAWN_PRELOAD_FAILED);
+    EXPECT_EQ(g_subspawnMock.startResultCalls, 1);
+    EXPECT_EQ(g_subspawnMock.registerCalls, 0);
+    EXPECT_EQ(g_subspawnMock.childLoop, nullptr);
+}
+#endif
+
+static pid_t InterruptReap(pid_t pid, int *status, int options)
+{
+    errno = EINTR;
+    return -1;
+}
+
+/*
+ * @tc.name: ReapSubspawnProcess_002
+ * @tc.desc: Interrupted waitpid preserves the record; a later reap consumes the exit and removes it.
+ * @tc.type: RELI
+ * @tc.require: issue2268
+ */
+HWTEST_F(SubspawnServiceTest, ReapSubspawnProcess_002, TestSize.Level2)
+{
+    ReapChild child;
+    ASSERT_TRUE(child.Start());
+    auto *process = AddSubspawnProcess(child.Pid(), "com.example.reap.interrupted", 0, false, 0);
+    ASSERT_NE(process, nullptr);
+    process->uid = getuid();
+    child.Exit();
+    siginfo_t info = {};
+    int observed;
+    do {
+        observed = waitid(P_PID, child.Pid(), &info, WEXITED | WNOWAIT);
+    } while (observed < 0 && errno == EINTR);
+    ASSERT_EQ(observed, 0);
+    UpdateWaitpidFunc(InterruptReap);
+    EXPECT_EQ(ReapSubspawnProcess(child.Pid()), 0);
+    EXPECT_NE(GetSubspawnProcess(child.Pid()), nullptr);
+    UpdateWaitpidFunc(nullptr);
+    EXPECT_EQ(ReapSubspawnProcess(child.Pid()), 1);
+    EXPECT_EQ(GetSubspawnProcess(child.Pid()), nullptr);
+    int status;
+    errno = 0;
+    EXPECT_EQ(waitpid(child.Pid(), &status, WNOHANG), -1);
+    EXPECT_EQ(errno, ECHILD);
 }
 }  // namespace OHOS

@@ -80,7 +80,6 @@ public:
     int SendSubspawnMsg();
     int SendSubspawnCreateMsg();
     int SendSubspawnForkMsg();
-    int SendSubspawnShutdownMsg();
     int SaveSubspawnState(const char *socketName, pid_t pid);
     int LoadSubspawnState();
     AppSpawnClientHandle GetClientHandle()

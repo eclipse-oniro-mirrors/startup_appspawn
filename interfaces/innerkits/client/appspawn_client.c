@@ -40,6 +40,7 @@
 static const char g_subspawnSocketPrefix[] = "/data/service/el1/startup/subspawn_";
 static pthread_mutex_t g_mutex = PTHREAD_MUTEX_INITIALIZER;
 static AppSpawnReqMsgMgr *g_clientInstance[CLIENT_MAX] = {NULL};
+static struct ListNode g_subspawnClients = {&g_subspawnClients, &g_subspawnClients};
 static pthread_mutex_t g_spawnListenMutex = PTHREAD_MUTEX_INITIALIZER;
 static int g_spawnListenFd = 0;
 static bool g_spawnListenStart = false;
@@ -489,12 +490,8 @@ int AppSpawnClientInit(const char *serviceName, AppSpawnClientHandle *handle)
     return 0;
 }
 
-int AppSpawnClientInitSubspawn(const char *socketName, AppSpawnClientHandle *handle)
+static int CreateSubspawnClient(const char *socketName, AppSpawnClientHandle *handle)
 {
-    APPSPAWN_CHECK(handle != NULL, return APPSPAWN_ARG_INVALID, "Invalid subspawn client handle");
-    *handle = NULL;
-    APPSPAWN_CHECK(IsValidSubspawnSocketName(socketName), return APPSPAWN_ARG_INVALID,
-        "Invalid subspawn socket name");
     AppSpawnReqMsgMgr *reqMgr = calloc(1, sizeof(AppSpawnReqMsgMgr) + RECV_BLOCK_LEN);
     APPSPAWN_CHECK(reqMgr != NULL, return APPSPAWN_SYSTEM_ERROR, "Failed to allocate subspawn client");
     int ret = strcpy_s(reqMgr->socketName, sizeof(reqMgr->socketName), socketName);
@@ -508,8 +505,35 @@ int AppSpawnClientInitSubspawn(const char *socketName, AppSpawnClientHandle *han
     APPSPAWN_CHECK(ret == 0, free(reqMgr); return APPSPAWN_SYSTEM_ERROR, "Failed to initialize subspawn mutex");
     OH_ListInit(&reqMgr->recvBlock.node);
     reqMgr->recvBlock.blockSize = RECV_BLOCK_LEN;
+    reqMgr->refCount = 1;
+    OH_ListAddTail(&g_subspawnClients, &reqMgr->node);
     *handle = (AppSpawnClientHandle)reqMgr;
     return 0;
+}
+
+int AppSpawnClientInitSubspawn(const char *socketName, AppSpawnClientHandle *handle)
+{
+    APPSPAWN_CHECK(handle != NULL, return APPSPAWN_ARG_INVALID, "Invalid subspawn client handle");
+    *handle = NULL;
+    APPSPAWN_CHECK(IsValidSubspawnSocketName(socketName), return APPSPAWN_ARG_INVALID,
+        "Invalid subspawn socket name");
+    pthread_mutex_lock(&g_mutex);
+    for (ListNode *node = g_subspawnClients.next; node != &g_subspawnClients; node = node->next) {
+        AppSpawnReqMsgMgr *reqMgr = ListEntry(node, AppSpawnReqMsgMgr, node);
+        if (strcmp(reqMgr->socketName, socketName) != 0) {
+            continue;
+        }
+        APPSPAWN_CHECK(reqMgr->refCount < UINT32_MAX, pthread_mutex_unlock(&g_mutex);
+            return APPSPAWN_SYSTEM_ERROR, "Subspawn client reference count overflow");
+        reqMgr->refCount++;
+        *handle = (AppSpawnClientHandle)reqMgr;
+        APPSPAWN_LOGV("Reuse subspawn client handle for socket %{public}s", socketName);
+        pthread_mutex_unlock(&g_mutex);
+        return 0;
+    }
+    int ret = CreateSubspawnClient(socketName, handle);
+    pthread_mutex_unlock(&g_mutex);
+    return ret;
 }
 
 int AppSpawnClientDestroy(AppSpawnClientHandle handle)
@@ -517,7 +541,15 @@ int AppSpawnClientDestroy(AppSpawnClientHandle handle)
     AppSpawnReqMsgMgr *reqMgr = (AppSpawnReqMsgMgr *)handle;
     APPSPAWN_CHECK(reqMgr != NULL, return APPSPAWN_SYSTEM_ERROR, "Invalid reqMgr");
     pthread_mutex_lock(&g_mutex);
-    if (reqMgr->type < sizeof(g_clientInstance) / sizeof(g_clientInstance[0])) {
+    if (reqMgr->type == CLIENT_FOR_SUBSPAWN) {
+        APPSPAWN_CHECK(reqMgr->refCount > 0, pthread_mutex_unlock(&g_mutex);
+            return APPSPAWN_SYSTEM_ERROR, "Invalid subspawn client reference count");
+        if (--reqMgr->refCount > 0) {
+            pthread_mutex_unlock(&g_mutex);
+            return 0;
+        }
+        OH_ListRemove(&reqMgr->node);
+    } else if (reqMgr->type < sizeof(g_clientInstance) / sizeof(g_clientInstance[0])) {
         g_clientInstance[reqMgr->type] = NULL;
     }
     pthread_mutex_unlock(&g_mutex);
