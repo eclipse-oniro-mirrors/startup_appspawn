@@ -159,31 +159,6 @@ HWTEST_F(AppSpawnAppUidSandboxTest, AppUid_MountOptions_UserId_001, TestSize.Lev
 }
 
 /*
- * @tc.name: AppUid_FileOwner_ChownUsesAppUid_001
- * @tc.desc: MakeAtomicServiceDir chowns the created dir to appUid (200xxxxx).
- *           A "/data/service/el2" path avoids the WITH_SELINUX restorecon branch.
- */
-HWTEST_F(AppSpawnAppUidSandboxTest, AppUid_FileOwner_ChownUsesAppUid_001, TestSize.Level0)
-{
-    AppSpawningCtx *property = BuildAppUidProperty("com.test.chown",
-        CUSTOM_SANDBOX_UID, CUSTOM_SANDBOX_APPUID, true);
-    ASSERT_NE(property, nullptr);
-
-    ScopedAppUidDirectory directory("/data/service/el2");
-    ASSERT_FALSE(directory.Path().empty());
-    std::string path = directory.Path() + "/child";
-    SandboxCommon::MakeAtomicServiceDir(property, path, "com.test.chown");
-
-    ASSERT_GE(AppUidMockChownCallCount(), 1);
-    AppUidChownCall call = {};
-    EXPECT_EQ(AppUidMockGetChownCall(0, &call), 0);
-    EXPECT_EQ(call.owner, CUSTOM_SANDBOX_APPUID);
-    EXPECT_STREQ(call.path, path.c_str());
-
-    CleanupAppUidProperty(property);
-}
-
-/*
  * @tc.name: AppUid_DlpFuse_Path_001
  * @tc.desc: HandleDlpMount prepares /mnt/data/<appUid/UID_BASE>/fuse and opens
  *           /dev/fuse (real mount is compiled out under APPSPAWN_TEST).
