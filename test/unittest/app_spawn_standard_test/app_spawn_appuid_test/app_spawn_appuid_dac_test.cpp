@@ -833,6 +833,30 @@ HWTEST_F(AppSpawnAppUidDacTest, AppUid_NormalizeDacAppUid_BootImgStage_001, Test
     DeleteAppSpawnMgr(mgr);
 }
 
+/*
+ * @tc.name: AppUid_NormalizeDacAppUid_UninstallStage_001
+ * @tc.desc: the uninstall debug sandbox path only runs UNINSTALL hooks; the hook
+ *           registered there still normalizes appUid=0 to uid.
+ */
+HWTEST_F(AppSpawnAppUidDacTest, AppUid_NormalizeDacAppUid_UninstallStage_001, TestSize.Level1)
+{
+    AppSpawnMgr *mgr = CreateAppSpawnMgr(MODE_FOR_APP_SPAWN);
+    ASSERT_NE(mgr, nullptr);
+    AppSpawningCtx *property = BuildAppUidProperty("com.test.uninstall", NORMAL_APP_UID, 0, false);
+    ASSERT_NE(property, nullptr);
+
+    int ret = AppSpawnHookExecute(STAGE_PARENT_UNINSTALL, 0,
+        GetAppSpawnContent(), reinterpret_cast<AppSpawnClient *>(property));
+    EXPECT_EQ(ret, 0);
+    AppDacInfo *dacInfo = reinterpret_cast<AppDacInfo *>(GetAppProperty(property, TLV_DAC_INFO));
+    ASSERT_NE(dacInfo, nullptr);
+    EXPECT_EQ(dacInfo->appUid, dacInfo->uid);
+    EXPECT_EQ(dacInfo->appUid, NORMAL_APP_UID);
+
+    CleanupAppUidProperty(property);
+    DeleteAppSpawnMgr(mgr);
+}
+
 #ifdef WITH_SELINUX
 /*
  * @tc.name: AppUid_DomainInfo_SetHapDomainInfo_001

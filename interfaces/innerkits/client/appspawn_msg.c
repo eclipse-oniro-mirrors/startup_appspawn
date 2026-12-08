@@ -37,6 +37,8 @@ static inline int SetAppSpawnMsgFlags(AppSpawnMsgFlags *msgFlags, uint32_t index
 
 static inline int CheckMsg(const AppSpawnReqMsgNode *reqNode, const AppSpawnTlv *tlv, const char *name)
 {
+    APPSPAWN_CHECK(reqNode->msg != NULL, return APPSPAWN_ARG_INVALID,
+        "reqNode->msg is NULL for %{public}s", name);
     if ((reqNode->msg->msgLen + tlv->tlvLen) > MAX_MSG_TOTAL_LENGTH) {
         APPSPAWN_LOGE("The message is too long %{public}s", name);
         return APPSPAWN_MSG_INVALID;
@@ -366,6 +368,8 @@ int AppSpawnReqMsgSetAppDacInfo(AppSpawnReqMsgHandle reqHandle, const AppDacInfo
 {
     AppSpawnReqMsgNode *reqNode = (AppSpawnReqMsgNode *)reqHandle;
     APPSPAWN_CHECK_ONLY_EXPER(reqNode != NULL, return APPSPAWN_ARG_INVALID);
+    APPSPAWN_CHECK(reqNode->msg != NULL, return APPSPAWN_ARG_INVALID,
+        "AppSpawnReqMsgSetAppDacInfo invalid msg");
     APPSPAWN_CHECK(dacInfo != NULL, return APPSPAWN_ARG_INVALID, "Invalid dacInfo");
     APPSPAWN_LOGI("uid:%{public}u appUid:%{public}u gid:%{public}u count:%{public}u",
         dacInfo->uid, dacInfo->appUid, dacInfo->gid, dacInfo->gidCount);
