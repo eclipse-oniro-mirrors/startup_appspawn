@@ -1221,9 +1221,12 @@ MODULE_CONSTRUCTOR(void)
     AddPreloadHook(HOOK_PRIO_COMMON, SpawnLoadSeLinuxConfig);
 
     // Normalize appUid before the SPM rebuild hook; the image process path
-    // only runs BOOT_IMG hooks, so register on both stages.
+    // only runs BOOT_IMG hooks, so register on both stages. The uninstall
+    // debug sandbox path only runs UNINSTALL hooks and carries appUid=0,
+    // so register there as well.
     AddAppSpawnHook(STAGE_PARENT_MSG_DECODE, HOOK_PRIO_HIGHEST - 1, NormalizeDacAppUid);
     AddAppSpawnHook(STAGE_PARENT_BOOT_IMG, HOOK_PRIO_HIGHEST - 1, NormalizeDacAppUid);
+    AddAppSpawnHook(STAGE_PARENT_UNINSTALL, HOOK_PRIO_HIGHEST - 1, NormalizeDacAppUid);
 
     AddAppSpawnHook(STAGE_PARENT_PRE_FORK, HOOK_PRIO_HIGHEST, SpawnGetSpawningFlag);
 #ifdef CUSTOM_SANDBOX
