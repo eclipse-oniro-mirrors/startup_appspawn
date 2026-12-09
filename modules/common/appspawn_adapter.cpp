@@ -273,7 +273,7 @@ static const char *GetAppSeccompPolicyName(const AppSpawningCtx *property, const
 
 #ifdef CUSTOM_SANDBOX
     // Set seccomp policy for custom process.
-    if (CheckAppMsgFlagsSet(property, APP_FLAGS_CUSTOM_SANDBOX) != 0) {
+    if (CheckAppMsgFlagsSet(property, APP_FLAGS_CUSTOM_SANDBOX) != 0 || IsDaemonBinMsg(property->message)) {
         appName = APP_CUSTOM;
     }
 #endif
