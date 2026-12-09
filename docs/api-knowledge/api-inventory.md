@@ -26,7 +26,7 @@
 | `interfaces/innerkits/dec_util/include/dec_api.h` | appspawn_dec_util | GetDecPathMap / GetIgnoreCaseDirs | DEC路径与忽略大小写目录配置查询 | DEC 配置查询（appspawn_dec_util） |
 | `interfaces/innerkits/include/dec_config.h` | 无独立库（头文件内联，随消费方编译） | GetDecIgnoreCaseList + DEC_MODE_* | DEC忽略大小写目录静态配置（header-only） | DEC 配置查询（appspawn_dec_util） |
 | `interfaces/innerkits/permission/appspawn_mount_permission.h` | 编入 appspawn_client（无独立目标） | SandboxPermissionNode 等结构 | 客户端/服务端共享的权限挂载节点结构 | 沙箱权限挂载结构（appspawn_mount_permission.h） |
-| `modules/module_engine/include/appspawn_hook.h` | libappspawn_module_engine（native stub：导出以 `modules/module_engine/stub/libappspawn.stub.json` 为界，18符号） | AddAppSpawnHook / AddServerStageHook / AddProcessMgrHook 族 | 扩展模块接入孵化各阶段 | 模块引擎 Hook API（libappspawn_module_engine） |
+| `modules/module_engine/include/appspawn_hook.h` | libappspawn_module_engine（native stub：导出以 `modules/module_engine/stub/libappspawn.stub.json` 为界，26符号，核实日期 2026-12-09） | AddAppSpawnHook / AddServerStageHook / AddProcessMgrHook 族 | 扩展模块接入孵化各阶段 | 模块引擎 Hook API（libappspawn_module_engine） |
 
 bundle.json build.inner_kits 声明三个库：appspawn_client（头 `interfaces/innerkits/include/appspawn.h`）、hnpapi（头 `interfaces/innerkits/hnp/include/hnp_api.h`）、appspawn_dec_util（头 `interfaces/innerkits/dec_util/include/dec_api.h`）。
 
