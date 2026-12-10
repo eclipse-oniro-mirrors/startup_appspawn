@@ -103,7 +103,7 @@ int ret2 = NativeUnInstallHnp("100", "app_sample");
 | 子维度 | 内容 |
 |---|---|
 | 需求描述 | 新功能需要应用沙箱内可见新路径/新挂载（如新公共目录、decPath）。SDD设计先确定：目标JSON文件（基础/64/asan/isolated）、挂载级别（common/app专属）、属主uid/gid、是否按需创建 |
-| 涉及API | [API实体知识](appspawn-Api.md) 启动与沙箱配置声明格式 → `appdata-sandbox.json` 各节；配套查询 → DEC 配置查询（GetDecPathMap）；变量扩展 → AddVariableReplaceHandler（模块内） |
+| 涉及API | [API实体知识](appspawn-Api.md) 启动与沙箱配置声明格式 → `appdata-sandbox.json` 各节；配套查询 → DEC 配置查询（GetDecPathMap） |
 | 用法骨架 | 编辑对应JSON节（mount-paths/src-path/sandbox-path/src-path-info）→构造沙箱回归用例→验证应用内视图与属主 |
 | 约束检查点 | **AGENTS红线：appdata-sandbox*.json变更需owner评审**（应用隔离边界）；src-path-info的uid/gid/mode错误=提权或不可访问；JSON装于 /etc/sandbox 随镜像分发（旧镜像兼容）；decPath变更需与sandbox_manager_service清理链（GetDecPathMap）对齐；新实现开关 `modules/sandbox/sandbox.gni` 的 appspawn_sandbox_new 决定 normal/modern 解析路径 |
 | 常见错误 | 只改基础JSON漏改64位变体（appdata-sandbox64.json）→64位设备路径缺失；mount目标写应用可写目录→隔离击穿→正确做法：只读挂载进沙箱、应用数据走应用专属目录 |
