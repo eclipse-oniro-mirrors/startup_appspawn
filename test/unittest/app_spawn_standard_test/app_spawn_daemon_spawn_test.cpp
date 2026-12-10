@@ -54,6 +54,8 @@ static AppSpawnTestHelper g_testHelper;
 static const char *DAEMON_BIN_LIBS_DIR = "/data/storage/el1/bundle/libs";
 #if defined(__aarch64__)
 static const char *DAEMON_BIN_ABI = "arm64";
+#elif defined(__x86_64__)
+static const char *DAEMON_BIN_ABI = "x86_64";
 #else
 static const char *DAEMON_BIN_ABI = "arm";
 #endif
