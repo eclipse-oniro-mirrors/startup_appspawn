@@ -64,7 +64,7 @@ typedef struct {
     bool setFileDescriptors;           // app=true / daemon=true（重定向 /dev/null）
     bool xpmEnable;                     // app=true / daemon=true
     bool silkEnable;                    // app=true / daemon=false
-    bool secCompEnable;                // app=true / daemon=false
+    bool secCompEnable;                // app=true / daemon=true
     bool schedEnable;                   // app=true / daemon=false
     bool envEnable;                    // app=true / daemon=false
     bool asanEnvEnable;                // app=true / daemon=false
