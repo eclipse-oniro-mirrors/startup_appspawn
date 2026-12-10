@@ -615,7 +615,7 @@ public:
         g_startInfo = {};
         g_startInfo.memFd = -1;
         g_startInfo.uid = TEST_APP_UID;
-        uint32_t caps = (1U << CAP_SETUID) | (1U << CAP_SETGID) | (1U << CAP_KILL);
+        uint32_t caps = (1U << CAP_SETUID) | (1U << CAP_SETGID);
         g_subspawnMock.caps[0] = {caps, caps, caps};
         ResetSubspawnPreloadMock();
         SaveEnvironment(APPSPAWN_CHECK_EXIT);
@@ -1970,11 +1970,11 @@ HWTEST_F(SubspawnAdapterTest, SecurityRejectsCapabilityQueryAndEverySetMismatch,
     g_subspawnMock.capgetFail = true;
     EXPECT_EQ(CheckInstanceSecurity(&g_startInfo), APPSPAWN_SUBSPAWN_PRESET_FAILED);
     g_subspawnMock.capgetFail = false;
-    uint32_t required = (1U << CAP_SETUID) | (1U << CAP_SETGID) | (1U << CAP_KILL);
+    uint32_t required = (1U << CAP_SETUID) | (1U << CAP_SETGID);
     uint32_t *low[] = {&g_subspawnMock.caps[0].permitted, &g_subspawnMock.caps[0].effective,
         &g_subspawnMock.caps[0].inheritable};
     for (uint32_t *word : low) {
-        for (uint32_t value : {0U, required & ~(1U << CAP_KILL), required | (1U << CAP_SETPCAP)}) {
+        for (uint32_t value : {0U, required | (1U << CAP_KILL), required | (1U << CAP_SETPCAP)}) {
             *word = value;
             EXPECT_EQ(CheckInstanceSecurity(&g_startInfo), APPSPAWN_SUBSPAWN_PRESET_FAILED);
         }
@@ -2425,12 +2425,14 @@ public:
         ASSERT_NE(mgr_, nullptr);
         savedMode_ = mgr_->content.mode;
         savedName_ = mgr_->content.longProcName;
+        savedNoShareFs_ = IsNoShareFsEnable();
         mgr_->content.mode = MODE_FOR_APP_SPAWN;
         mgr_->content.longProcName = const_cast<char *>(APPSPAWN_SERVER_NAME);
     }
 
     void TearDown() override
     {
+        SetNoShareFsEnable(savedNoShareFs_);
         if (mgr_ != nullptr) {
             mgr_->content.mode = MODE_FOR_APP_SPAWN;
         }
@@ -2451,7 +2453,42 @@ private:
     bool ownsMgr_ = false;
     RunMode savedMode_ = MODE_FOR_APP_SPAWN;
     char *savedName_ = nullptr;
+    bool savedNoShareFs_ = false;
 };
+
+/*
+ * @tc.name: CheckAppSpawnMsg_WeakSandbox_001
+ * @tc.desc: Reject weak-sandbox CREATE and subspawn requests while preserving other spawn modes.
+ * @tc.type: SECU
+ */
+HWTEST_F(SubspawnServiceTest, CheckAppSpawnMsg_WeakSandbox_001, TestSize.Level1)
+{
+    AppSpawnTestHelper helper;
+    for (bool noShareFs : {false, true}) {
+        SetNoShareFsEnable(noShareFs);
+        for (RunMode mode : {MODE_FOR_APP_SPAWN, MODE_FOR_SUB_SPAWN, MODE_FOR_NWEB_SPAWN,
+                            MODE_FOR_NATIVE_SPAWN, MODE_FOR_CJAPP_SPAWN, MODE_FOR_HYBRID_SPAWN}) {
+            mgr_->content.mode = mode;
+            for (AppSpawnMsgType type : {MSG_SUBSPAWN_CREATE, MSG_APP_SPAWN}) {
+                for (uint32_t flags = 0; flags < 4; ++flags) {
+                    SCOPED_TRACE(testing::Message() << "noShareFs=" << noShareFs << " mode=" << mode
+                        << " type=" << type << " flags=" << flags);
+                    auto *property = CreateSubspawnProperty(helper, type);
+                    ASSERT_NE(property, nullptr);
+                    if ((flags & 1U) != 0) {
+                        ASSERT_EQ(SetAppSpawnMsgFlag(property->message, TLV_MSG_FLAGS, APP_FLAGS_CUSTOM_SANDBOX), 0);
+                    }
+                    if ((flags & 2U) != 0) {
+                        ASSERT_EQ(SetAppSpawnMsgFlag(property->message, TLV_MSG_FLAGS, APP_FLAGS_SHAREUID_ENABLED), 0);
+                    }
+                    bool reject = noShareFs && flags != 0 &&
+                        (type == MSG_SUBSPAWN_CREATE || mode == MODE_FOR_SUB_SPAWN);
+                    EXPECT_EQ(CheckAppSpawnMsg(property->message), reject ? APPSPAWN_SUBSPAWN_INSTANCE_INVALID : 0);
+                }
+            }
+        }
+    }
+}
 
 /*
  * @tc.name: OnConnectionUserCheck_001
@@ -2602,7 +2639,7 @@ HWTEST_F(SubspawnAdapterTest, SetAppAgentId_001, TestSize.Level1)
     const struct {
         RunMode mode;
         int expectedCalls;
-    } cases[] = {{MODE_FOR_APP_SPAWN, 1},  {MODE_FOR_NATIVE_SPAWN, 1}, {MODE_FOR_SUB_SPAWN, 1},
+    } cases[] = {{MODE_FOR_APP_SPAWN, 1},  {MODE_FOR_NATIVE_SPAWN, 1}, {MODE_FOR_SUB_SPAWN, 0},
                  {MODE_FOR_NWEB_SPAWN, 0}, {MODE_FOR_CJAPP_SPAWN, 0},  {MODE_FOR_HYBRID_SPAWN, 0}};
     for (const auto &item : cases) {
         SCOPED_TRACE(item.mode);

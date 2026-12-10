@@ -411,7 +411,7 @@ static int CheckInstanceCapabilities()
     APPSPAWN_CHECK(capget(&header, capabilities) == 0, return APPSPAWN_SUBSPAWN_PRESET_FAILED,
         "Failed to get subspawn capabilities errno %{public}d", errno);
     for (size_t i = 0; i < SUBSPAWN_CAP_WORDS; i++) {
-        uint32_t required = i == 0 ? (1U << CAP_SETUID) | (1U << CAP_SETGID) | (1U << CAP_KILL) : 0;
+        uint32_t required = i == 0 ? (1U << CAP_SETUID) | (1U << CAP_SETGID) : 0;
         APPSPAWN_CHECK(capabilities[i].permitted == required, return APPSPAWN_SUBSPAWN_PRESET_FAILED,
             "Subspawn permitted capabilities word %{public}zu is 0x%{public}x expected 0x%{public}x",
             i, capabilities[i].permitted, required);

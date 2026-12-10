@@ -25,6 +25,30 @@
 #include "securec.h"
 
 #ifdef __MUSL__
+static bool IsLibraryInPaths(const cJSON *libPaths, const char *library)
+{
+    if (library == NULL || library[0] != '/') {
+        return false;
+    }
+    const char *separator = strrchr(library, '/');
+    if (separator[1] == '\0') {
+        return false;
+    }
+    size_t directoryLength = separator == library ? 1 : (size_t)(separator - library);
+    const cJSON *item = NULL;
+    cJSON_ArrayForEach(item, libPaths) {
+        const char *path = cJSON_GetStringValue(item);
+        size_t length = strlen(path);
+        while (length > 1 && path[length - 1] == '/') {
+            --length;
+        }
+        if (length == directoryLength && strncmp(library, path, length) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static int LoadGroup(const cJSON *group, bool isSystemApp)
 {
     const cJSON *libPath = cJSON_GetObjectItemCaseSensitive(group, "libPath");
@@ -43,8 +67,8 @@ static int LoadGroup(const cJSON *group, bool isSystemApp)
     const cJSON *item = NULL;
     cJSON_ArrayForEach(item, libraries) {
         const char *library = cJSON_GetStringValue(item);
-        APPSPAWN_CHECK(library != NULL, return APPSPAWN_SUBSPAWN_PRELOAD_FAILED,
-            "Invalid subspawn so for %{public}s", ns);
+        APPSPAWN_CHECK(IsLibraryInPaths(libPath, library), return APPSPAWN_SUBSPAWN_PRELOAD_FAILED,
+            "Subspawn so is outside libPath or invalid for %{public}s", ns);
         void *libHandle = dlopen_ns(&handle, library, RTLD_NOW | RTLD_GLOBAL);
         APPSPAWN_CHECK(libHandle != NULL, return APPSPAWN_SUBSPAWN_PRELOAD_FAILED,
             "Failed to preload subspawn library %{public}s: %{public}s", library, dlerror());

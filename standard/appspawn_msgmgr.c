@@ -267,6 +267,14 @@ int CheckAppSpawnMsg(const AppSpawnMsgNode *message)
         }
     }
 
+    if (message->msgHeader.msgType == MSG_SUBSPAWN_CREATE || IsSubSpawnMode(GetAppSpawnMgr())) {
+        bool isWeakSandbox = IsNoShareFsEnable() &&
+            (CheckAppSpawnMsgFlag(message, TLV_MSG_FLAGS, APP_FLAGS_CUSTOM_SANDBOX) ||
+             CheckAppSpawnMsgFlag(message, TLV_MSG_FLAGS, APP_FLAGS_SHAREUID_ENABLED));
+        APPSPAWN_CHECK(!isWeakSandbox, return APPSPAWN_SUBSPAWN_INSTANCE_INVALID,
+            "Weak sandbox application cannot use subspawn");
+    }
+
     if (IsDaemonBinMsg(message)) {
         return CheckDaemonSpawnMsg(message);
     }

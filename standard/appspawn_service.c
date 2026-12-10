@@ -383,6 +383,33 @@ static int SendResponse(AppSpawnConnection *connection, const AppSpawnMsg *msg, 
     return LE_Send(LE_GetDefaultLoop(), connection->stream, handle, bufferSize);
 }
 
+// Report the terminal result once, before the request message is released.
+static void ReportSubspawnResult(const AppSpawnMsgNode *message, int result, pid_t pid)
+{
+#ifdef APPSPAWN_HISYSEVENT
+    if (message->msgHeader.msgType == MSG_SUBSPAWN_CREATE) {
+        const char *bundleName = "unknown";
+        const AppSpawnMsgBundleInfo *bundle =
+            (const AppSpawnMsgBundleInfo *)GetAppSpawnMsgInfo(message, TLV_BUNDLE_INFO);
+        if (bundle != NULL) {
+            bundleName = bundle->bundleName;
+        }
+        char event[1024] = {0};
+        int len = snprintf_s(event, sizeof(event), sizeof(event) - 1,
+            "SUBSPAWN_CREATE_%d_%s_%d", result, bundleName, (int)pid);
+        if (len > 0) {
+            ReportKeyEvent(event);
+        } else {
+            APPSPAWN_LOGE("Failed to format subspawn creation event");
+        }
+    }
+#else
+    (void)message;
+    (void)result;
+    (void)pid;
+#endif
+}
+
 /**
  * @brief 发送扩展响应（包含checkpoint信息）
  *
@@ -1577,6 +1604,7 @@ static void AbortSpawnAndCleanup(int ret, AppSpawnConnection *connection,
                                  AppSpawnMsgNode *message, AppSpawningCtx *property)
 {
     AppSpawnHookExecute(STAGE_SERVER_SPAWN_ABORT, 0, GetAppSpawnContent(), &property->client);
+    ReportSubspawnResult(message, ret, property->pid);
     SendResponse(connection, &message->msgHeader, ret, 0);
     DeleteAppSpawningCtx(property);
 }
@@ -1621,6 +1649,7 @@ static AppSpawningCtx *CreateSpawnRequest(AppSpawnConnection *connection, AppSpa
 {
     int ret = CheckAppSpawnMsg(message);
     if (ret != 0) {
+        ReportSubspawnResult(message, ret, 0);
         SendResponse(connection, &message->msgHeader, ret, 0);
         DeleteAppSpawnMsg(&message);
         return NULL;
@@ -1636,6 +1665,7 @@ static AppSpawningCtx *CreateSpawnRequest(AppSpawnConnection *connection, AppSpa
 
     AppSpawningCtx *property = CreateAppSpawningCtx();
     if (property == NULL) {
+        ReportSubspawnResult(message, APPSPAWN_SYSTEM_ERROR, 0);
         SendResponse(connection, &message->msgHeader, APPSPAWN_SYSTEM_ERROR, 0);
         DeleteAppSpawnMsg(&message);
         return NULL;
@@ -1654,6 +1684,7 @@ static void ProcessSpawnCreateSubspawn(AppSpawnConnection *connection, AppSpawnM
     if (mgr->content.mode != MODE_FOR_APP_SPAWN ||
         strcmp(mgr->content.longProcName, APPSPAWN_SERVER_NAME) != 0 ||
         !CheckEnabled("const.startup.appspawn_support_subspawn.enable", "1")) {
+        ReportSubspawnResult(message, APPSPAWN_SUBSPAWN_INSTANCE_INVALID, 0);
         SendResponse(connection, &message->msgHeader, APPSPAWN_SUBSPAWN_INSTANCE_INVALID, 0);
         DeleteAppSpawnMsg(&message);
         return;
@@ -1676,6 +1707,7 @@ static void ProcessSpawnCreateSubspawn(AppSpawnConnection *connection, AppSpawnM
         return, "Subspawn instance reuse check failed: %{public}d", ret);
     if (reusedPid > 0) {
         AppSpawnHookExecute(STAGE_SERVER_SPAWN_ABORT, 0, GetAppSpawnContent(), &property->client);
+        ReportSubspawnResult(message, 0, reusedPid);
         SendResponse(connection, &message->msgHeader, 0, reusedPid);
         DeleteAppSpawningCtx(property);
         return;
@@ -1768,6 +1800,7 @@ static void WaitChildDied(pid_t pid, int status)
             g_crashTimes = 0;
         }
 
+        ReportSubspawnResult(property->message, APPSPAWN_CHILD_CRASH, property->pid);
         SendResponse(property->message->connection, &property->message->msgHeader, APPSPAWN_CHILD_CRASH, 0);
         AppSpawnHookExecute(STAGE_SERVER_SPAWN_ABORT, 0, GetAppSpawnContent(), &property->client);
         DeleteAppSpawningCtx(property);
@@ -1796,6 +1829,7 @@ static void WaitChildTimeout(const TimerHandle taskHandle, void *context)
 #ifdef APPSPAWN_HISYSEVENT
     ReportSpawnChildProcessFail(GetProcessName(property), ERR_APPSPAWN_SPAWN_TIMEOUT, APPSPAWN_SPAWN_TIMEOUT);
 #endif
+    ReportSubspawnResult(property->message, APPSPAWN_SPAWN_TIMEOUT, property->pid);
     SendResponse(property->message->connection, &property->message->msgHeader, APPSPAWN_SPAWN_TIMEOUT, 0);
     AppSpawnHookExecute(STAGE_SERVER_SPAWN_ABORT, 0, GetAppSpawnContent(), &property->client);
     DeleteAppSpawningCtx(property);
@@ -1823,6 +1857,7 @@ static int ProcessChildFdCheck(int fd, AppSpawningCtx *property)
         ReportSpawnChildProcessFail(GetProcessName(property), ERR_APPSPAWN_SPAWN_FAIL, result);
 #endif
         AppSpawnHookExecute(STAGE_SERVER_SPAWN_ABORT, 0, GetAppSpawnContent(), &property->client);
+        ReportSubspawnResult(property->message, result, property->pid);
         SendResponse(property->message->connection, &property->message->msgHeader, result, property->pid);
         DeleteAppSpawningCtx(property);
         return -1;
@@ -1880,6 +1915,7 @@ static void HandleSpawnProcessInfoFail(AppSpawningCtx *property)
         ERR_APPSPAWN_PROCESS_INFO_INIT_FAIL);
 #endif
     AppSpawnHookExecute(STAGE_SERVER_SPAWN_ABORT, 0, GetAppSpawnContent(), &property->client);
+    ReportSubspawnResult(property->message, APPSPAWN_SYSTEM_ERROR, property->pid);
     SendResponse(property->message->connection, &property->message->msgHeader,
         APPSPAWN_SYSTEM_ERROR, property->pid);
     DeleteAppSpawningCtx(property);
@@ -1933,6 +1969,7 @@ static void ProcessChildResponse(const WatcherHandle taskHandle, int fd, uint32_
     // response
     AppSpawnHookExecute(STAGE_PARENT_PRE_RELY, 0, GetAppSpawnContent(), &property->client);
     StartAppspawnTrace("SendResponse");
+    ReportSubspawnResult(property->message, 0, property->pid);
     SendResponse(property->message->connection, &property->message->msgHeader, 0, property->pid);
     FinishAppspawnTrace();
     AppSpawnHookExecute(STAGE_PARENT_POST_RELY, 0, GetAppSpawnContent(), &property->client);
@@ -2718,6 +2755,7 @@ static void ProcessRecvMsg(AppSpawnConnection *connection, AppSpawnMsgNode *mess
     connection->receiverCtx.nextMsgId++;
 
     if (IsSubSpawnMode(GetAppSpawnMgr()) && msg->msgType != MSG_APP_SPAWN) {
+        ReportSubspawnResult(message, APPSPAWN_SUBSPAWN_INSTANCE_INVALID, 0);
         SendResponse(connection, msg, APPSPAWN_SUBSPAWN_INSTANCE_INVALID, 0);
         DeleteAppSpawnMsg(&message);
         return;
