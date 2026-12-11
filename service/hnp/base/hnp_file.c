@@ -78,7 +78,8 @@ int ReadFileToStream(const char *filePath, char **stream, int *streamLen)
         (void)fclose(file);
         return HNP_ERRNO_BASE_GET_FILE_LEN_NULL;
     }
-    streamTmp = (char*)malloc(size);
+    // +1字节手动补NUL: 下游cJSON_Parse依赖终止符, 防越界读
+    streamTmp = (char*)malloc(size + 1);
     if (streamTmp == NULL) {
         HNP_LOGE("malloc unsuccess. size%{public}d", size);
         (void)fclose(file);
@@ -91,6 +92,7 @@ int ReadFileToStream(const char *filePath, char **stream, int *streamLen)
         free(streamTmp);
         return HNP_ERRNO_BASE_FILE_READ_FAILED;
     }
+    streamTmp[size] = '\0';
     *stream = streamTmp;
     *streamLen = size;
     (void)fclose(file);

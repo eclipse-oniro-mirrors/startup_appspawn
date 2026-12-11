@@ -434,4 +434,223 @@ HWTEST_F(HnpInstallerSingleTest, HnpInstall_UnzipFail_001, TestSize.Level0)
     EXPECT_NE(ret, 0);
 }
 
+// ==================== HnpRemoveEmptyDirChain tests ====================
+
+/**
+ * @brief name含'/'单级时, 卸载后回收<name>.org之上的空父目录
+ *        Covers: 链式回收自dirPath的父目录起逐级rmdir空目录, 直至basePath(不含)为止
+ */
+HWTEST_F(HnpInstallerSingleTest, HnpRemoveEmptyDirChain_NameSingleLevel_001, TestSize.Level0)
+{
+    const std::string base = HNP_DEFAULT_INSTALL_ROOT_PATH "/100/hnppublic";
+    const std::string namePath = base + "/hnpchain_dir";
+    const std::string orgPath = namePath + "/hnpchain_x.org";
+    MakeDirRecursive(orgPath, S_IRWXU | S_IXGRP | S_IXOTH);
+
+    /* 模拟卸载: <name>.org已被删除, 其父目录变为空 */
+    EXPECT_EQ(HnpDeleteFolder(orgPath.c_str()), 0);
+
+    HnpRemoveEmptyDirChain(orgPath.c_str(), base.c_str());
+    /* 空的父目录被回收, hnppublic基目录保留 */
+    EXPECT_NE(access(namePath.c_str(), F_OK), 0);
+    EXPECT_EQ(access(base.c_str(), F_OK), 0);
+
+    rmdir(base.c_str());
+}
+
+/**
+ * @brief name含'/'多级时, 卸载后逐级回收所有空父目录
+ *        Covers: 回收自dirPath的父目录起逐级向上, 每一级空目录都被rmdir, basePath保留
+ */
+HWTEST_F(HnpInstallerSingleTest, HnpRemoveEmptyDirChain_NameMultiLevel_001, TestSize.Level0)
+{
+    const std::string base = HNP_DEFAULT_INSTALL_ROOT_PATH "/100/hnppublic";
+    const std::string orgPath = base + "/hnpchain_a/hnpchain_b/hnpchain_c.org";
+    MakeDirRecursive(orgPath, S_IRWXU | S_IXGRP | S_IXOTH);
+
+    EXPECT_EQ(HnpDeleteFolder(orgPath.c_str()), 0);
+
+    HnpRemoveEmptyDirChain(orgPath.c_str(), base.c_str());
+    /* 两级空父目录均被回收, hnppublic基目录保留 */
+    EXPECT_NE(access((base + "/hnpchain_a/hnpchain_b").c_str(), F_OK), 0);
+    EXPECT_NE(access((base + "/hnpchain_a").c_str(), F_OK), 0);
+    EXPECT_EQ(access(base.c_str(), F_OK), 0);
+
+    rmdir(base.c_str());
+}
+
+/**
+ * @brief version含'/'单级时, 卸载后回收版本目录下的空中间目录
+ *        Covers: version目录被删除后残留的空中间目录被回收, <name>.org保留
+ */
+HWTEST_F(HnpInstallerSingleTest, HnpRemoveEmptyDirChain_VersionSingleLevel_001, TestSize.Level0)
+{
+    const std::string base = HNP_DEFAULT_INSTALL_ROOT_PATH "/100/hnppublic";
+    const std::string namePath = base + "/hnpchain_x.org";
+    const std::string versionPath = namePath + "/hnpchain_x_1.0/2.0";
+    MakeDirRecursive(versionPath, S_IRWXU | S_IXGRP | S_IXOTH);
+
+    EXPECT_EQ(HnpDeleteFolder(versionPath.c_str()), 0);
+
+    HnpRemoveEmptyDirChain(versionPath.c_str(), namePath.c_str());
+    /* 残留的空中间目录被回收, <name>.org保留 */
+    EXPECT_NE(access((namePath + "/hnpchain_x_1.0").c_str(), F_OK), 0);
+    EXPECT_EQ(access(namePath.c_str(), F_OK), 0);
+
+    rmdir(namePath.c_str());
+    rmdir(base.c_str());
+}
+
+/**
+ * @brief version含'/'多级时, 卸载后逐级回收所有空中间目录
+ *        Covers: 多级空中间目录自下而上逐级回收, <name>.org保留
+ */
+HWTEST_F(HnpInstallerSingleTest, HnpRemoveEmptyDirChain_VersionMultiLevel_001, TestSize.Level0)
+{
+    const std::string base = HNP_DEFAULT_INSTALL_ROOT_PATH "/100/hnppublic";
+    const std::string namePath = base + "/hnpchain_x.org";
+    const std::string versionPath = namePath + "/hnpchain_x_1.0/2.0/3.0";
+    MakeDirRecursive(versionPath, S_IRWXU | S_IXGRP | S_IXOTH);
+
+    EXPECT_EQ(HnpDeleteFolder(versionPath.c_str()), 0);
+
+    HnpRemoveEmptyDirChain(versionPath.c_str(), namePath.c_str());
+    /* 两级空中间目录均被回收, <name>.org保留 */
+    EXPECT_NE(access((namePath + "/hnpchain_x_1.0/2.0").c_str(), F_OK), 0);
+    EXPECT_NE(access((namePath + "/hnpchain_x_1.0").c_str(), F_OK), 0);
+    EXPECT_EQ(access(namePath.c_str(), F_OK), 0);
+
+    rmdir(namePath.c_str());
+    rmdir(base.c_str());
+}
+
+/**
+ * @brief 中间目录非空时停止回收
+ *        Covers: rmdir返回ENOTEMPTY即停止, 该目录及其内容完整保留, 不再向上回收
+ */
+HWTEST_F(HnpInstallerSingleTest, HnpRemoveEmptyDirChain_NonEmptyMiddle_001, TestSize.Level0)
+{
+    const std::string base = HNP_DEFAULT_INSTALL_ROOT_PATH "/100/hnppublic";
+    const std::string namePath = base + "/hnpchain_y.org";
+    const std::string versionPath = namePath + "/hnpchain_y_1.0/2.0";
+    MakeDirRecursive(versionPath, S_IRWXU | S_IXGRP | S_IXOTH);
+    CreateTestFile((versionPath + "/libtest.so").c_str(), "test");
+
+    EXPECT_EQ(HnpDeleteFolder(versionPath.c_str()), 0);
+    /* 重建中间目录并放入文件, 模拟非空残留 */
+    CreateTestFile((namePath + "/hnpchain_y_1.0/keep.txt").c_str(), "keep");
+
+    HnpRemoveEmptyDirChain(versionPath.c_str(), namePath.c_str());
+    /* 非空目录被保留, 其内容不受影响 */
+    EXPECT_EQ(access((namePath + "/hnpchain_y_1.0").c_str(), F_OK), 0);
+    EXPECT_EQ(access((namePath + "/hnpchain_y_1.0/keep.txt").c_str(), F_OK), 0);
+
+    remove((namePath + "/hnpchain_y_1.0/keep.txt").c_str());
+    rmdir((namePath + "/hnpchain_y_1.0").c_str());
+    rmdir(namePath.c_str());
+    rmdir(base.c_str());
+}
+
+/**
+ * @brief <name>.org与hnppublic基目录均不被回收
+ *        Covers: dirPath的父目录即为basePath时不做任何删除, basePath及其内容保留
+ */
+HWTEST_F(HnpInstallerSingleTest, HnpRemoveEmptyDirChain_KeepBaseAndOrg_001, TestSize.Level0)
+{
+    const std::string base = HNP_DEFAULT_INSTALL_ROOT_PATH "/100/hnppublic";
+    const std::string namePath = base + "/hnpchain_z.org";
+    MakeDirRecursive(namePath, S_IRWXU | S_IXGRP | S_IXOTH);
+
+    HnpRemoveEmptyDirChain(namePath.c_str(), base.c_str());
+    /* <name>.org与hnppublic基目录均保留 */
+    EXPECT_EQ(access(namePath.c_str(), F_OK), 0);
+    EXPECT_EQ(access(base.c_str(), F_OK), 0);
+
+    rmdir(namePath.c_str());
+    rmdir(base.c_str());
+}
+
+/**
+ * @brief 待回收路径越出basePath时立即停止
+ *        Covers: 前缀校验不通过即break, basePath之外的目录不被删除
+ */
+HWTEST_F(HnpInstallerSingleTest, HnpRemoveEmptyDirChain_OutOfBase_001, TestSize.Level0)
+{
+    const std::string base = HNP_DEFAULT_INSTALL_ROOT_PATH "/100/hnppublic";
+    const std::string outside = HNP_DEFAULT_INSTALL_ROOT_PATH "/100/hnpchain_out";
+    MakeDirRecursive(outside + "/sub", S_IRWXU | S_IXGRP | S_IXOTH);
+
+    HnpRemoveEmptyDirChain((outside + "/sub").c_str(), base.c_str());
+    /* basePath之外的目录不被删除 */
+    EXPECT_EQ(access((outside + "/sub").c_str(), F_OK), 0);
+    EXPECT_EQ(access(outside.c_str(), F_OK), 0);
+
+    rmdir((outside + "/sub").c_str());
+    rmdir(outside.c_str());
+}
+
+/**
+ * @brief 前缀与basePath同名的兄弟目录不被误删
+ *        Covers: 边界判据要求basePath之后紧跟'/'分隔符, basePathX形式的兄弟目录不被回收
+ */
+HWTEST_F(HnpInstallerSingleTest, HnpRemoveEmptyDirChain_PrefixSiblingDir_001, TestSize.Level0)
+{
+    const std::string base = HNP_DEFAULT_INSTALL_ROOT_PATH "/100/hnppublic";
+    const std::string sibling = HNP_DEFAULT_INSTALL_ROOT_PATH "/100/hnppublicX";
+    MakeDirRecursive(sibling + "/evil", S_IRWXU | S_IXGRP | S_IXOTH);
+
+    HnpRemoveEmptyDirChain((sibling + "/evil").c_str(), base.c_str());
+    /* 兄弟目录不被当作basePath下的目录回收 */
+    EXPECT_EQ(access((sibling + "/evil").c_str(), F_OK), 0);
+    EXPECT_EQ(access(sibling.c_str(), F_OK), 0);
+
+    rmdir((sibling + "/evil").c_str());
+    rmdir(sibling.c_str());
+}
+
+/**
+ * @brief 空参数与NULL入参防护
+ *        Covers: dirPath/basePath为NULL或basePath为空串时直接返回, 不做任何删除
+ */
+HWTEST_F(HnpInstallerSingleTest, HnpRemoveEmptyDirChain_InvalidParam_001, TestSize.Level0)
+{
+    const std::string base = HNP_DEFAULT_INSTALL_ROOT_PATH "/100/hnppublic";
+    const std::string namePath = base + "/hnpchain_w.org";
+    MakeDirRecursive(namePath, S_IRWXU | S_IXGRP | S_IXOTH);
+
+    HnpRemoveEmptyDirChain(nullptr, base.c_str());
+    HnpRemoveEmptyDirChain(namePath.c_str(), nullptr);
+    HnpRemoveEmptyDirChain(namePath.c_str(), "");
+    /* 非法入参不做任何删除 */
+    EXPECT_EQ(access(namePath.c_str(), F_OK), 0);
+    EXPECT_EQ(access(base.c_str(), F_OK), 0);
+
+    rmdir(namePath.c_str());
+    rmdir(base.c_str());
+}
+
+/**
+ * @brief version含'/'的残留不再卡死count闸门
+ *        Covers: HnpPathFileCount连子目录一起计数, 残留空中间目录会使count非零导致<name>.org不被删除;
+ *                 链式回收后count归零, 闸门按真实剩余判定
+ */
+HWTEST_F(HnpInstallerSingleTest, HnpRemoveEmptyDirChain_CountGateRegression_001, TestSize.Level0)
+{
+    const std::string base = HNP_DEFAULT_INSTALL_ROOT_PATH "/100/hnppublic";
+    const std::string namePath = base + "/hnpchain_cnt.org";
+    const std::string versionPath = namePath + "/hnpchain_cnt_1.0/2.0";
+    MakeDirRecursive(versionPath, S_IRWXU | S_IXGRP | S_IXOTH);
+
+    EXPECT_EQ(HnpDeleteFolder(versionPath.c_str()), 0);
+    /* 回收前: 残留的空中间目录被计入count, 闸门被卡住 */
+    EXPECT_GT(HnpPathFileCount(namePath.c_str()), 0);
+
+    HnpRemoveEmptyDirChain(versionPath.c_str(), namePath.c_str());
+    /* 回收后: count归零, 闸门放行 */
+    EXPECT_EQ(HnpPathFileCount(namePath.c_str()), 0);
+
+    rmdir(namePath.c_str());
+    rmdir(base.c_str());
+}
+
 }

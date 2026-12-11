@@ -28,6 +28,7 @@ int HandleSignParameter(HapInstallInfo *installInfo, const char *signHnp);
 bool CheckIsSignHnp(const char *hnpFile, HapInstallInfo *installInfo);
 int HnpInstall(const char *hnpFile, HnpInstallInfo *hnpInfo, HnpCfgInfo *hnpCfg,
     HnpSignMapInfo *hnpSignMapInfos, int *count);
+void HnpRemoveEmptyDirChain(const char *dirPath, const char *basePath);
 
 #ifdef __cplusplus
 }

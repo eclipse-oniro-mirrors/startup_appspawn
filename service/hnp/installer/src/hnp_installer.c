@@ -336,6 +336,47 @@ APPSPAWN_STATIC void ClearSoftLink(int uid)
     closedir(dir);
 }
 
+/* 自dirPath的父目录起逐级回收空目录, 直至basePath(不含)为止.
+ * 目录非空(ENOTEMPTY)或删除失败即停止, 不影响其他包的内容;
+ * 每次回收前校验当前路径严格位于basePath之下(前缀加'/'分隔符判据), 越出即停;
+ * basePath本身及其上级目录永不进入回收范围 */
+APPSPAWN_STATIC void HnpRemoveEmptyDirChain(const char *dirPath, const char *basePath)
+{
+    char curPath[MAX_FILE_PATH_LEN] = {0};
+    char *slash = NULL;
+    size_t baseLen = 0;
+
+    if ((dirPath == NULL) || (basePath == NULL) || (basePath[0] == '\0')) {
+        return;
+    }
+
+    if (strcpy_s(curPath, MAX_FILE_PATH_LEN, dirPath) != EOK) {
+        return;
+    }
+
+    /* 起点为被删目录的直接父目录(截断末段) */
+    slash = strrchr(curPath, '/');
+    if ((slash == NULL) || (slash == curPath)) {
+        return;
+    }
+    *slash = '\0';
+
+    baseLen = strlen(basePath);
+    while (strlen(curPath) > baseLen) {
+        if ((strncmp(curPath, basePath, baseLen) != 0) || (curPath[baseLen] != '/')) {
+            break; /* 越出basePath即停 */
+        }
+        if (rmdir(curPath) != 0) {
+            break; /* 非空目录或删除失败, 停止回收 */
+        }
+        slash = strrchr(curPath, '/');
+        if ((slash == NULL) || (slash == curPath)) {
+            break;
+        }
+        *slash = '\0';
+    }
+}
+
 /**
  * 卸载公共hnp.
  *
@@ -353,7 +394,13 @@ static int HnpUnInstallPublicHnp(const char* packageName, const char *name, cons
     int ret;
     char hnpNamePath[MAX_FILE_PATH_LEN];
     char hnpVersionPath[MAX_FILE_PATH_LEN];
+    char hnpPublicPath[MAX_FILE_PATH_LEN];
     char sandboxPath[MAX_FILE_PATH_LEN];
+
+    if (sprintf_s(hnpPublicPath, MAX_FILE_PATH_LEN, HNP_DEFAULT_INSTALL_ROOT_PATH"/%d/hnppublic", uid) < 0) {
+        HNP_LOGE("hnp uninstall public path sprintf unsuccess,uid:%{public}d", uid);
+        return HNP_ERRNO_BASE_SPRINTF_FAILED;
+    }
 
     if (sprintf_s(hnpNamePath, MAX_FILE_PATH_LEN, HNP_DEFAULT_INSTALL_ROOT_PATH"/%d/hnppublic/%s.org", uid, name) < 0) {
         HNP_LOGE("hnp uninstall name path sprintf unsuccess,uid:%{public}d,name:%{public}s", uid, name);
@@ -387,9 +434,18 @@ static int HnpUnInstallPublicHnp(const char* packageName, const char *name, cons
         return ret;
     }
 
+    /* version含'/'时, 版本目录下的空中间目录会卡住下方count闸门(子目录也计入计数),
+     * 先自版本目录的父目录起链式回收空目录至<name>.org(不含), 使闸门按真实剩余判定 */
+    HnpRemoveEmptyDirChain(hnpVersionPath, hnpNamePath);
+
     if (HnpPathFileCount(hnpNamePath) == 0) {
         ClearSoftLink(uid);
-        return HnpDeleteFolder(hnpNamePath);
+        ret = HnpDeleteFolder(hnpNamePath);
+        if (ret == 0) {
+            /* name含'/'时, <name>.org之上的空父目录同样需要回收, 链式清至hnppublic基目录(不含) */
+            HnpRemoveEmptyDirChain(hnpNamePath, hnpPublicPath);
+        }
+        return ret;
     }
 
     return 0;

@@ -1053,4 +1053,139 @@ HWTEST_F(HnpJsonTest, CanRecovery_NoConfig_001, TestSize.Level0)
     EXPECT_TRUE(ret);
 }
 
+// ==================== install-side no-validation tests (via HnpCfgGetFromSteam) ====================
+// 安装/解析侧不做name/version合法性校验: 历史已存在字段(含路径分隔符/穿越串)须原样解析成功,
+// 兼容旧版本装入的hnp包; 此类脏字段的目录清理由卸载侧防御分支兜底(见hnp_installer.c)
+
+/**
+ * @tc.name: HnpCfgGetFromSteamTest_011
+ * @tc.desc: Parse cfg with name containing path traversal (no install-side validation, for compat)
+ * @tc.type: FUNC
+ */
+HWTEST_F(HnpJsonTest, HnpCfgGetFromSteamTest_011, TestSize.Level0)
+{
+    char cfgStream[] = "{\"type\":\"hnp-config\",\"name\":\"../evil\",\"version\":\"1.0\",\"install\":{}}";
+    HnpCfgInfo hnpCfg;
+    (void)memset_s(&hnpCfg, sizeof(HnpCfgInfo), 0, sizeof(HnpCfgInfo));
+
+    int ret = HnpCfgGetFromSteam(cfgStream, &hnpCfg);
+    EXPECT_EQ(ret, 0);
+    EXPECT_STREQ(hnpCfg.name, "../evil");
+}
+
+/**
+ * @tc.name: HnpCfgGetFromSteamTest_012
+ * @tc.desc: Parse cfg with name containing slash (no install-side validation, for compat)
+ * @tc.type: FUNC
+ */
+HWTEST_F(HnpJsonTest, HnpCfgGetFromSteamTest_012, TestSize.Level0)
+{
+    char cfgStream[] = "{\"type\":\"hnp-config\",\"name\":\"a/b\",\"version\":\"1.0\",\"install\":{}}";
+    HnpCfgInfo hnpCfg;
+    (void)memset_s(&hnpCfg, sizeof(HnpCfgInfo), 0, sizeof(HnpCfgInfo));
+
+    int ret = HnpCfgGetFromSteam(cfgStream, &hnpCfg);
+    EXPECT_EQ(ret, 0);
+    EXPECT_STREQ(hnpCfg.name, "a/b");
+}
+
+/**
+ * @tc.name: HnpCfgGetFromSteamTest_013
+ * @tc.desc: Parse cfg with name containing backslash (no install-side validation, for compat)
+ * @tc.type: FUNC
+ */
+HWTEST_F(HnpJsonTest, HnpCfgGetFromSteamTest_013, TestSize.Level0)
+{
+    char cfgStream[] = "{\"type\":\"hnp-config\",\"name\":\"a\\\\b\",\"version\":\"1.0\",\"install\":{}}";
+    HnpCfgInfo hnpCfg;
+    (void)memset_s(&hnpCfg, sizeof(HnpCfgInfo), 0, sizeof(HnpCfgInfo));
+
+    int ret = HnpCfgGetFromSteam(cfgStream, &hnpCfg);
+    EXPECT_EQ(ret, 0);
+    EXPECT_STREQ(hnpCfg.name, "a\\b");
+}
+
+/**
+ * @tc.name: HnpCfgGetFromSteamTest_014
+ * @tc.desc: Parse cfg with empty name (no install-side validation, for compat)
+ * @tc.type: FUNC
+ */
+HWTEST_F(HnpJsonTest, HnpCfgGetFromSteamTest_014, TestSize.Level0)
+{
+    char cfgStream[] = "{\"type\":\"hnp-config\",\"name\":\"\",\"version\":\"1.0\",\"install\":{}}";
+    HnpCfgInfo hnpCfg;
+    (void)memset_s(&hnpCfg, sizeof(HnpCfgInfo), 0, sizeof(HnpCfgInfo));
+
+    int ret = HnpCfgGetFromSteam(cfgStream, &hnpCfg);
+    EXPECT_EQ(ret, 0);
+    EXPECT_STREQ(hnpCfg.name, "");
+}
+
+// ==================== version field compat tests (via HnpCfgGetFromSteam) ====================
+
+/**
+ * @tc.name: HnpCfgGetFromSteamTest_015
+ * @tc.desc: Parse cfg with version containing traversal (no install-side validation, for compat)
+ * @tc.type: FUNC
+ */
+HWTEST_F(HnpJsonTest, HnpCfgGetFromSteamTest_015, TestSize.Level0)
+{
+    char cfgStream[] = "{\"type\":\"hnp-config\",\"name\":\"demo\",\"version\":\"1.0/../x\",\"install\":{}}";
+    HnpCfgInfo hnpCfg;
+    (void)memset_s(&hnpCfg, sizeof(HnpCfgInfo), 0, sizeof(HnpCfgInfo));
+
+    int ret = HnpCfgGetFromSteam(cfgStream, &hnpCfg);
+    EXPECT_EQ(ret, 0);
+    EXPECT_STREQ(hnpCfg.version, "1.0/../x");
+}
+
+/**
+ * @tc.name: HnpCfgGetFromSteamTest_016
+ * @tc.desc: Parse cfg with version containing slash (no install-side validation, for compat)
+ * @tc.type: FUNC
+ */
+HWTEST_F(HnpJsonTest, HnpCfgGetFromSteamTest_016, TestSize.Level0)
+{
+    char cfgStream[] = "{\"type\":\"hnp-config\",\"name\":\"demo\",\"version\":\"1.0/2.0\",\"install\":{}}";
+    HnpCfgInfo hnpCfg;
+    (void)memset_s(&hnpCfg, sizeof(HnpCfgInfo), 0, sizeof(HnpCfgInfo));
+
+    int ret = HnpCfgGetFromSteam(cfgStream, &hnpCfg);
+    EXPECT_EQ(ret, 0);
+    EXPECT_STREQ(hnpCfg.version, "1.0/2.0");
+}
+
+/**
+ * @tc.name: HnpCfgGetFromSteamTest_017
+ * @tc.desc: Parse cfg with version containing backslash (no install-side validation, for compat)
+ * @tc.type: FUNC
+ */
+HWTEST_F(HnpJsonTest, HnpCfgGetFromSteamTest_017, TestSize.Level0)
+{
+    char cfgStream[] = "{\"type\":\"hnp-config\",\"name\":\"demo\",\"version\":\"1.0\\\\2.0\",\"install\":{}}";
+    HnpCfgInfo hnpCfg;
+    (void)memset_s(&hnpCfg, sizeof(HnpCfgInfo), 0, sizeof(HnpCfgInfo));
+
+    int ret = HnpCfgGetFromSteam(cfgStream, &hnpCfg);
+    EXPECT_EQ(ret, 0);
+    EXPECT_STREQ(hnpCfg.version, "1.0\\2.0");
+}
+
+/**
+ * @tc.name: HnpCfgGetFromSteamTest_018
+ * @tc.desc: Test HnpCfgGetFromSteam with max length (HNP_VERSION_LEN - 1) version
+ * @tc.type: FUNC
+ */
+HWTEST_F(HnpJsonTest, HnpCfgGetFromSteamTest_018, TestSize.Level0)
+{
+    char cfgStream[] = "{\"type\":\"hnp-config\",\"name\":\"demo\",\"version\":"
+        "\"1234567890123456789012345678901\",\"install\":{}}";
+    HnpCfgInfo hnpCfg;
+    (void)memset_s(&hnpCfg, sizeof(HnpCfgInfo), 0, sizeof(HnpCfgInfo));
+
+    int ret = HnpCfgGetFromSteam(cfgStream, &hnpCfg);
+    EXPECT_EQ(ret, 0);
+    EXPECT_EQ(hnpCfg.version[HNP_VERSION_LEN - 1], '\0');
+}
+
 }
