@@ -265,7 +265,7 @@ bool SetSandboxPathShared(const std::string &sandboxPath)
 {
     int ret = mount(nullptr, sandboxPath.c_str(), nullptr, MS_SHARED, nullptr);
     if (ret != 0) {
-        APPSPAWN_LOGW("Need to mount %{public}s to shared, errno %{public}d", sandboxPath.c_str(), errno);
+        APPSPAWN_LOGV("Need to mount %{public}s to shared, errno %{public}d", sandboxPath.c_str(), errno);
         return false;
     }
     return true;
@@ -365,7 +365,7 @@ APPSPAWN_STATIC int AddDataGroupItemToQueue(AppSpawnMgr *content, const std::str
     dataGroupNode->destPath.pathLen = strlen(dataGroupNode->destPath.path);
     ListNode *node = OH_ListFind(&content->dataGroupCtxQueue, (void *)dataGroupNode, DataGroupCtxNodeCompare);
     if (node != nullptr) {
-        APPSPAWN_LOGI("DataGroupCtxNode %{public}s is exist", dataGroupNode->srcPath.path);
+        APPSPAWN_LOGV("DataGroupCtxNode %{public}s is exist", dataGroupNode->srcPath.path);
         free(dataGroupNode);
         dataGroupNode = nullptr;
         return 0;
@@ -556,7 +556,6 @@ APPSPAWN_STATIC int AppCleanupHook(const AppSpawnMgr *content, const AppSpawnedP
     // Release the lock bundle reference acquired for this process.
     APPSPAWN_CHECK_LOGV(appInfo->lockBundleRefAdded, return 0, "invalid ref in AppCleanupHook");
     APPSPAWN_CHECK(appInfo->lockPath != nullptr, return 0, "invalid lockPath in AppCleanupHook");
-    APPSPAWN_LOGI("AppCleanupHook: cleanup lockPath=%{public}s", appInfo->lockPath);
 
     ReleaseLockBundleRef(appInfo->lockPath);
     // Clear flag to prevent double release (redundant but safe)

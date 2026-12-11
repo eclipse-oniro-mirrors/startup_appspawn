@@ -256,7 +256,7 @@ void SetUgcControlScope(PathInfo *paths, uint32_t count)
             APPSPAWN_LOGE("ADD_UGC_CONTROL_MARK_CMD failed batch %{public}u errno %{public}d", batch, errno);
         }
     }
-    APPSPAWN_LOGI("set ADD_UGC_CONTROL_MARK_CMD success");
+    APPSPAWN_LOGV("set ADD_UGC_CONTROL_MARK_CMD success");
     close(fd);
 }
 

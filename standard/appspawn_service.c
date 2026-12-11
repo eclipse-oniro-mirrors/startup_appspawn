@@ -817,7 +817,7 @@ static void WatchChildProcessFd(AppSpawningCtx *property)
             GetBundleName(property), errno);
         return;
     }
-    APPSPAWN_DUMPI("watch app process pid:%{public}d,pidFd:%{public}d", property->pid, fd);
+    APPSPAWN_LOGV("watch app process pid:%{public}d,pidFd:%{public}d", property->pid, fd);
     LE_WatchInfo watchInfo = {};
     watchInfo.fd = fd;
     watchInfo.flags = WATCHER_ONCE;
