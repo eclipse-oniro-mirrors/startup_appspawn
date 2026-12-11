@@ -32,6 +32,7 @@
 #include "app_spawn_test_helper.h"
 #include "sandbox_dec.h"
 #include "parameters.h"
+#include "lib_wrapper.h"
 
 using namespace testing;
 using namespace testing::ext;
@@ -436,6 +437,141 @@ HWTEST_F(AppSpawnSandboxCoreTest, SetDecWithDir_01, TestSize.Level0)
     uint32_t userId = 1000;
     int ret = AppSpawn::SandboxCore::SetDecWithDir(appProperty, userId);
     EXPECT_EQ(ret, 0);
+
+    DeleteAppSpawningCtx(appProperty);
+}
+
+// ==================== SetDecDownloadPolicy 覆盖率（镜像启动 worker Download dec 补发） ====================
+
+struct DecDownloadMock {
+    int ioctlCount = 0;
+    int ioctlRet = 0;
+    int openRet = 900;  // fake fd; close(900) is harmless (EBADF)
+    const char *openPath = nullptr;
+    uint32_t lastPathNum = 0;
+    uint32_t lastMode = 0;
+    uint64_t lastTokenId = 0;
+    std::string lastPath;
+};
+static DecDownloadMock g_decMock;
+
+static IoctlFunc g_decDownloadIoctlMock = [](int fd, int req, va_list args) -> int {
+    void *arg = va_arg(args, void *);
+    g_decMock.ioctlCount++;
+    if (arg != nullptr) {
+        IoctlDecPolicyBatch *batch = static_cast<IoctlDecPolicyBatch *>(arg);
+        g_decMock.lastPathNum = batch->pathNum;
+        g_decMock.lastTokenId = batch->tokenId;
+        g_decMock.lastMode = batch->path[0].mode;
+        if (batch->path[0].path != nullptr) {
+            g_decMock.lastPath.assign(batch->path[0].path, batch->path[0].pathLen);
+        }
+    }
+    return g_decMock.ioctlRet;
+};
+
+static OpenFunc g_decDownloadOpenMock = [](const char *pathname, int flags, mode_t mode) -> int {
+    g_decMock.openPath = pathname;
+    if (pathname != nullptr && strcmp(pathname, "/dev/dec") == 0) {
+        return g_decMock.openRet;
+    }
+    return __real_open(pathname, flags, mode);
+};
+
+static void EnableDecDownloadMock()
+{
+    g_decMock = {};
+    UpdateIoctlFunc(g_decDownloadIoctlMock);
+    UpdateOpenFunc(g_decDownloadOpenMock);
+}
+
+static void DisableDecDownloadMock()
+{
+    UpdateIoctlFunc(nullptr);
+    UpdateOpenFunc(nullptr);
+}
+
+/**
+ * @tc.name: SetDecDownloadPolicy_Success_001
+ * @tc.desc: Verify SetDecDownloadPolicy builds one Download rule and ioctls it once
+ *           (pathNum=1, mode=RW, tokenId matches property, path under Download/)
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppSpawnSandboxCoreTest, SetDecDownloadPolicy_Success_001, TestSize.Level0)
+{
+    g_testHelperCore.SetProcessName("com.ohos.dec.download");
+    g_testHelperCore.SetTestApl("normal");
+    g_testHelperCore.SetAccessTokenId(0x1234567890ABCDEF);
+    AppSpawningCtx *appProperty = GetTestAppPropertyCore();
+    ASSERT_NE(appProperty, nullptr);
+
+    EnableDecDownloadMock();
+    int ret = AppSpawn::SandboxCore::SetDecDownloadPolicy(appProperty);
+    DisableDecDownloadMock();
+
+    EXPECT_EQ(ret, 0);
+    EXPECT_EQ(g_decMock.ioctlCount, 1);
+    ASSERT_NE(g_decMock.openPath, nullptr);
+    EXPECT_STREQ(g_decMock.openPath, "/dev/dec");
+    EXPECT_EQ(g_decMock.lastPathNum, 1u);
+    EXPECT_EQ(g_decMock.lastMode, (uint32_t)(SANDBOX_MODE_WRITE | SANDBOX_MODE_READ));
+    AppSpawnMsgAccessToken *tokenInfo = reinterpret_cast<AppSpawnMsgAccessToken *>(
+        GetAppProperty(appProperty, TLV_ACCESS_TOKEN_INFO));
+    ASSERT_NE(tokenInfo, nullptr);
+    EXPECT_EQ(g_decMock.lastTokenId, tokenInfo->accessTokenIdEx);
+    EXPECT_FALSE(g_decMock.lastPath.empty());
+    EXPECT_NE(g_decMock.lastPath.find("/storage/Users/currentUser/Download/"), std::string::npos);
+    const char *bundleName = GetBundleName(appProperty);
+    if (bundleName != nullptr) {
+        EXPECT_NE(g_decMock.lastPath.find(bundleName), std::string::npos);
+    }
+
+    DeleteAppSpawningCtx(appProperty);
+}
+
+/**
+ * @tc.name: SetDecDownloadPolicy_OpenFail_001
+ * @tc.desc: Verify SetDecDownloadPolicy returns non-zero and skips ioctl when /dev/dec open fails
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppSpawnSandboxCoreTest, SetDecDownloadPolicy_OpenFail_001, TestSize.Level0)
+{
+    g_testHelperCore.SetProcessName("com.ohos.dec.download");
+    g_testHelperCore.SetTestApl("normal");
+    AppSpawningCtx *appProperty = GetTestAppPropertyCore();
+    ASSERT_NE(appProperty, nullptr);
+
+    EnableDecDownloadMock();
+    g_decMock.openRet = -1;
+    int ret = AppSpawn::SandboxCore::SetDecDownloadPolicy(appProperty);
+    DisableDecDownloadMock();
+
+    EXPECT_NE(ret, 0);
+    EXPECT_EQ(g_decMock.ioctlCount, 0);
+
+    DeleteAppSpawningCtx(appProperty);
+}
+
+/**
+ * @tc.name: SetDecDownloadPolicy_IoctlFail_001
+ * @tc.desc: Verify SetDecDownloadPolicy returns non-zero when ioctl fails (open succeeded)
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppSpawnSandboxCoreTest, SetDecDownloadPolicy_IoctlFail_001, TestSize.Level0)
+{
+    g_testHelperCore.SetProcessName("com.ohos.dec.download");
+    g_testHelperCore.SetTestApl("normal");
+    AppSpawningCtx *appProperty = GetTestAppPropertyCore();
+    ASSERT_NE(appProperty, nullptr);
+
+    EnableDecDownloadMock();
+    g_decMock.ioctlRet = -1;
+    int ret = AppSpawn::SandboxCore::SetDecDownloadPolicy(appProperty);
+    DisableDecDownloadMock();
+
+    EXPECT_NE(ret, 0);
+    EXPECT_EQ(g_decMock.ioctlCount, 1);
+    EXPECT_EQ(g_decMock.lastPathNum, 1u);
 
     DeleteAppSpawningCtx(appProperty);
 }
