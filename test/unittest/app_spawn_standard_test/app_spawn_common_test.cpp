@@ -21,6 +21,7 @@
 #include <string>
 #include <unistd.h>
 #include <gtest/gtest.h>
+#include <vector>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -2534,6 +2535,385 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_037, TestSize.Level0)
     DeleteAppSpawningCtx(property);
     AppSpawnClientDestroy(clientHandle);
     DeleteAppSpawnMgr(mgr);
+}
+
+// Branch coverage that App_Spawn_Encaps_001 ~ 037 does not reach: the
+// WriteEncapsInfo argument/type/ioctl error paths, GetEncapsPermissions field
+// validation and the 64-entry boundary, AddMembersToEncapsInfo decode
+// failures, the AddPermissionStrToValue success/parse/non-string paths, the
+// scalar array value and size boundaries, the false branch of a boolean item,
+// and FreeEncapsInfo invoked directly.
+#ifdef __cplusplus
+extern "C" {
+#endif
+int AddPermissionStrToValue(const char *valueStr, UserEncap *encap);
+#ifdef __cplusplus
+}
+#endif
+
+constexpr uint32_t ENCAPS_VALUE_LIMIT_BYTES = 512;
+constexpr uint32_t ENCAPS_COUNT_LIMIT = 64;
+constexpr uint32_t ENCAPS_INT_ITEMS_LIMIT = ENCAPS_VALUE_LIMIT_BYTES / sizeof(int);
+
+static std::string BuildEncapsNumberArray(uint32_t count)
+{
+    std::string text = "[";
+    for (uint32_t i = 0; i < count; ++i) {
+        text += (i == 0) ? "1" : ",1";
+    }
+    return text + "]";
+}
+
+static std::string BuildEncapsBoolArray(uint32_t count)
+{
+    std::string text = "[";
+    for (uint32_t i = 0; i < count; ++i) {
+        text += (i == 0) ? "true" : ",true";
+    }
+    return text + "]";
+}
+
+static std::string BuildEncapsPermissionArray(uint32_t count)
+{
+    std::string text = "[";
+    for (uint32_t i = 0; i < count; ++i) {
+        text += (i == 0) ? "{\"a\":1}" : ",{\"a\":1}";
+    }
+    return text + "]";
+}
+
+HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_038, TestSize.Level0)
+{
+    // NULL payload is rejected before any ioctl is issued.
+    EXPECT_EQ(WriteEncapsInfo(0, ENCAPS_PERMISSION_TYPE_MODE, nullptr, 0), APPSPAWN_ARG_INVALID);
+}
+
+HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_039, TestSize.Level0)
+{
+    // An unknown base type must fall through to the default branch.
+    UserEncaps encapsInfo = {};
+    EXPECT_EQ(WriteEncapsInfo(0, ENCAPS_MAX_TYPE_MODE, &encapsInfo, 0), APPSPAWN_ARG_INVALID);
+}
+
+HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_040, TestSize.Level0)
+{
+    // A failing ioctl must be propagated to the caller instead of being swallowed.
+    UserEncaps encapsInfo = {};
+    EXPECT_EQ(WriteEncapsInfo(-1, ENCAPS_PROC_TYPE_MODE, &encapsInfo, 0), -1);
+}
+
+HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_041, TestSize.Level0)
+{
+    // A NULL document must be rejected without touching the out parameter.
+    int count = -1;
+    EXPECT_EQ(GetEncapsPermissions(nullptr, &count), nullptr);
+    EXPECT_EQ(count, -1);
+}
+
+HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_042, TestSize.Level0)
+{
+    // ohos.encaps.count missing.
+    cJSON *json = cJSON_Parse("{\"permissions\":[{\"a\":1}]}");
+    ASSERT_NE(json, nullptr);
+    int count = -1;
+    EXPECT_EQ(GetEncapsPermissions(json, &count), nullptr);
+    EXPECT_EQ(count, -1);
+    cJSON_Delete(json);
+}
+
+HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_043, TestSize.Level0)
+{
+    // permissions missing.
+    cJSON *json = cJSON_Parse("{\"ohos.encaps.count\":1}");
+    ASSERT_NE(json, nullptr);
+    int count = -1;
+    EXPECT_EQ(GetEncapsPermissions(json, &count), nullptr);
+    EXPECT_EQ(count, -1);
+    cJSON_Delete(json);
+}
+
+HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_044, TestSize.Level0)
+{
+    // Exactly ENCAPS_COUNT_LIMIT entries is still accepted.
+    const std::string items = BuildEncapsPermissionArray(ENCAPS_COUNT_LIMIT);
+    const std::string doc = "{\"ohos.encaps.count\":" + std::to_string(ENCAPS_COUNT_LIMIT) +
+        ",\"permissions\":" + items + "}";
+    cJSON *json = cJSON_Parse(doc.c_str());
+    ASSERT_NE(json, nullptr);
+    int count = 0;
+    cJSON *permissions = GetEncapsPermissions(json, &count);
+    ASSERT_NE(permissions, nullptr);
+    EXPECT_EQ(count, static_cast<int>(ENCAPS_COUNT_LIMIT));
+    cJSON_Delete(json);
+}
+
+HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_045, TestSize.Level0)
+{
+    // One entry above ENCAPS_COUNT_LIMIT must be rejected and the count reset.
+    const std::string items = BuildEncapsPermissionArray(ENCAPS_COUNT_LIMIT + 1);
+    const std::string doc = "{\"ohos.encaps.count\":" + std::to_string(ENCAPS_COUNT_LIMIT + 1) +
+        ",\"permissions\":" + items + "}";
+    cJSON *json = cJSON_Parse(doc.c_str());
+    ASSERT_NE(json, nullptr);
+    int count = -1;
+    EXPECT_EQ(GetEncapsPermissions(json, &count), nullptr);
+    EXPECT_EQ(count, 0);
+    cJSON_Delete(json);
+}
+
+HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_046, TestSize.Level0)
+{
+    // A member index beyond the array makes GetArrayItem return NULL.
+    cJSON *permissions = cJSON_Parse("[{\"first\":1}]");
+    ASSERT_NE(permissions, nullptr);
+    UserEncaps encapsInfo = {};
+    encapsInfo.encap = static_cast<UserEncap *>(calloc(2, sizeof(UserEncap)));
+    ASSERT_NE(encapsInfo.encap, nullptr);
+    EXPECT_EQ(AddMembersToEncapsInfo(permissions, &encapsInfo, 2), APPSPAWN_ERROR_UTILS_DECODE_JSON_FAIL);
+    EXPECT_EQ(encapsInfo.encapsCount, 1u);
+    FreeEncapsInfo(&encapsInfo);
+    cJSON_Delete(permissions);
+}
+
+HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_047, TestSize.Level0)
+{
+    // An object without any member cannot be decoded either.
+    cJSON *permissions = cJSON_Parse("[{}]");
+    ASSERT_NE(permissions, nullptr);
+    UserEncaps encapsInfo = {};
+    encapsInfo.encap = static_cast<UserEncap *>(calloc(1, sizeof(UserEncap)));
+    ASSERT_NE(encapsInfo.encap, nullptr);
+    EXPECT_EQ(AddMembersToEncapsInfo(permissions, &encapsInfo, 1), APPSPAWN_ERROR_UTILS_DECODE_JSON_FAIL);
+    EXPECT_EQ(encapsInfo.encapsCount, 0u);
+    FreeEncapsInfo(&encapsInfo);
+    cJSON_Delete(permissions);
+}
+
+HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_048, TestSize.Level0)
+{
+    // Success path: the first element of the JSON array becomes the value.
+    UserEncap encap = {};
+    EXPECT_EQ(AddPermissionStrToValue("[\"value\"]", &encap), 0);
+    EXPECT_EQ(encap.type, ENCAPS_CHAR_ARRAY);
+    EXPECT_EQ(encap.valueLen, 6u);
+    ASSERT_NE(encap.value.ptrValue, nullptr);
+    EXPECT_STREQ(static_cast<const char *>(encap.value.ptrValue), "value");
+    free(encap.value.ptrValue);
+}
+
+HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_049, TestSize.Level0)
+{
+    // A value that is not JSON at all fails while parsing, not while validating.
+    UserEncap encap = {};
+    EXPECT_EQ(AddPermissionStrToValue("value", &encap), APPSPAWN_ERROR_UTILS_CREATE_JSON_FAIL);
+    EXPECT_EQ(encap.value.ptrValue, nullptr);
+}
+
+HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_050, TestSize.Level0)
+{
+    // Largest value that still fits: the JSON text plus the trailing NUL is 512.
+    // The "[\"" + "\"]" wrapper is 4 bytes and the trailing NUL one more.
+    const std::string value(ENCAPS_VALUE_LIMIT_BYTES - 5, 'a');
+    const std::string text = "[\"" + value + "\"]";
+    UserEncap encap = {};
+    EXPECT_EQ(AddPermissionStrToValue(text.c_str(), &encap), 0);
+    EXPECT_EQ(encap.type, ENCAPS_CHAR_ARRAY);
+    EXPECT_EQ(encap.valueLen, value.size() + 1);
+    ASSERT_NE(encap.value.ptrValue, nullptr);
+    EXPECT_EQ(strlen(static_cast<const char *>(encap.value.ptrValue)), value.size());
+    free(encap.value.ptrValue);
+}
+
+HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_051, TestSize.Level0)
+{
+    // Every element of an int array is copied in order.
+    cJSON *json = cJSON_Parse("[7,-3,42]");
+    ASSERT_NE(json, nullptr);
+    UserEncap encap = {};
+    EXPECT_EQ(AddPermissionIntArrayToValue(json->child, &encap, 3), 0);
+    EXPECT_EQ(encap.type, ENCAPS_INT_ARRAY);
+    EXPECT_EQ(encap.valueLen, sizeof(int) * 3);
+    const int *values = static_cast<const int *>(encap.value.ptrValue);
+    ASSERT_NE(values, nullptr);
+    EXPECT_EQ(values[0], 7);
+    EXPECT_EQ(values[1], -3);
+    EXPECT_EQ(values[2], 42);
+    free(encap.value.ptrValue);
+    cJSON_Delete(json);
+}
+
+HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_052, TestSize.Level0)
+{
+    // ENCAPS_INT_ITEMS_LIMIT ints fill the value budget exactly.
+    const std::string text = BuildEncapsNumberArray(ENCAPS_INT_ITEMS_LIMIT);
+    cJSON *json = cJSON_Parse(text.c_str());
+    ASSERT_NE(json, nullptr);
+    UserEncap encap = {};
+    EXPECT_EQ(AddPermissionIntArrayToValue(json->child, &encap, ENCAPS_INT_ITEMS_LIMIT), 0);
+    EXPECT_EQ(encap.valueLen, ENCAPS_VALUE_LIMIT_BYTES);
+    free(encap.value.ptrValue);
+    cJSON_Delete(json);
+}
+
+HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_053, TestSize.Level0)
+{
+    // One int more than the budget allows is rejected.
+    const std::string text = BuildEncapsNumberArray(ENCAPS_INT_ITEMS_LIMIT + 1);
+    cJSON *json = cJSON_Parse(text.c_str());
+    ASSERT_NE(json, nullptr);
+    UserEncap encap = {};
+    EXPECT_EQ(AddPermissionIntArrayToValue(json->child, &encap, ENCAPS_INT_ITEMS_LIMIT + 1),
+        APPSPAWN_ARG_INVALID);
+    EXPECT_EQ(encap.value.ptrValue, nullptr);
+    cJSON_Delete(json);
+}
+
+HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_054, TestSize.Level0)
+{
+    // Bool array values are copied as flags.
+    cJSON *json = cJSON_Parse("[true,false,true]");
+    ASSERT_NE(json, nullptr);
+    UserEncap encap = {};
+    EXPECT_EQ(AddPermissionBoolArrayToValue(json->child, &encap, 3), 0);
+    EXPECT_EQ(encap.type, ENCAPS_BOOL_ARRAY);
+    EXPECT_EQ(encap.valueLen, sizeof(bool) * 3);
+    const bool *flags = static_cast<const bool *>(encap.value.ptrValue);
+    ASSERT_NE(flags, nullptr);
+    EXPECT_TRUE(flags[0]);
+    EXPECT_FALSE(flags[1]);
+    EXPECT_TRUE(flags[2]);
+    free(encap.value.ptrValue);
+    cJSON_Delete(json);
+}
+
+HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_055, TestSize.Level0)
+{
+    // A bool takes one byte, so ENCAPS_VALUE_LIMIT_BYTES flags still fit.
+    const std::string text = BuildEncapsBoolArray(ENCAPS_VALUE_LIMIT_BYTES);
+    cJSON *json = cJSON_Parse(text.c_str());
+    ASSERT_NE(json, nullptr);
+    UserEncap encap = {};
+    EXPECT_EQ(AddPermissionBoolArrayToValue(json->child, &encap, ENCAPS_VALUE_LIMIT_BYTES), 0);
+    EXPECT_EQ(encap.valueLen, ENCAPS_VALUE_LIMIT_BYTES);
+    free(encap.value.ptrValue);
+    cJSON_Delete(json);
+}
+
+HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_056, TestSize.Level0)
+{
+    const std::string text = BuildEncapsBoolArray(ENCAPS_VALUE_LIMIT_BYTES + 1);
+    cJSON *json = cJSON_Parse(text.c_str());
+    ASSERT_NE(json, nullptr);
+    UserEncap encap = {};
+    EXPECT_EQ(AddPermissionBoolArrayToValue(json->child, &encap, ENCAPS_VALUE_LIMIT_BYTES + 1),
+        APPSPAWN_ARG_INVALID);
+    EXPECT_EQ(encap.value.ptrValue, nullptr);
+    cJSON_Delete(json);
+}
+
+HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_057, TestSize.Level0)
+{
+    // Only the true branch of a boolean item is asserted by Encaps_018.
+    cJSON *json = cJSON_Parse("{\"flag\":false}");
+    ASSERT_NE(json, nullptr);
+    UserEncap encap = {};
+    EXPECT_EQ(AddPermissionItemToEncapsInfo(&encap, json->child), 0);
+    EXPECT_EQ(encap.type, ENCAPS_BOOL);
+    EXPECT_EQ(encap.value.intValue, static_cast<uint64_t>(0));
+    EXPECT_EQ(encap.valueLen, sizeof(bool));
+    cJSON_Delete(json);
+}
+
+HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_058, TestSize.Level0)
+{
+    // NULL and empty containers must be tolerated.
+    FreeEncapsInfo(nullptr);
+    UserEncaps empty = {};
+    FreeEncapsInfo(&empty);
+    EXPECT_EQ(empty.encap, nullptr);
+}
+
+HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_059, TestSize.Level0)
+{
+    // Array typed values are owned by the container and released by it.
+    UserEncaps encapsInfo = {};
+    encapsInfo.encap = static_cast<UserEncap *>(calloc(2, sizeof(UserEncap)));
+    ASSERT_NE(encapsInfo.encap, nullptr);
+    encapsInfo.encap[0].type = ENCAPS_INT_ARRAY;
+    encapsInfo.encap[0].value.ptrValue = calloc(2, sizeof(int));
+    encapsInfo.encap[1].type = ENCAPS_CHAR_ARRAY;
+    encapsInfo.encap[1].value.ptrValue = calloc(2, sizeof(char));
+    ASSERT_NE(encapsInfo.encap[0].value.ptrValue, nullptr);
+    ASSERT_NE(encapsInfo.encap[1].value.ptrValue, nullptr);
+    encapsInfo.encapsCount = 2;
+    FreeEncapsInfo(&encapsInfo);
+    EXPECT_EQ(encapsInfo.encap, nullptr);
+}
+
+HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_060, TestSize.Level0)
+{
+    // Scalar values live in the union and must never be released.
+    UserEncaps encapsInfo = {};
+    encapsInfo.encap = static_cast<UserEncap *>(calloc(2, sizeof(UserEncap)));
+    ASSERT_NE(encapsInfo.encap, nullptr);
+    encapsInfo.encap[0].type = ENCAPS_INT;
+    encapsInfo.encap[0].value.intValue = 7;
+    encapsInfo.encap[1].type = ENCAPS_BOOL;
+    encapsInfo.encap[1].value.intValue = 1;
+    encapsInfo.encapsCount = 2;
+    FreeEncapsInfo(&encapsInfo);
+    EXPECT_EQ(encapsInfo.encap, nullptr);
+    EXPECT_EQ(encapsInfo.encapsCount, 2u);
+}
+
+HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_061, TestSize.Level0)
+{
+    // A non-native request that carries a fork limit appends ohos.encaps.fork.count.
+    AppSpawnClientHandle clientHandle = nullptr;
+    AppSpawnReqMsgHandle reqHandle = 0;
+    AppSpawningCtx *property = nullptr;
+    UserEncaps encapsInfo = {};
+    int ret = -1;
+    do {
+        ret = AppSpawnClientInit(APPSPAWN_SERVER_NAME, &clientHandle);
+        APPSPAWN_CHECK(ret == 0, break, "Failed to create client");
+        reqHandle = g_testHelper.CreateMsg(clientHandle, MSG_APP_SPAWN, 0);
+        APPSPAWN_CHECK(reqHandle != INVALID_REQ_HANDLE, break, "Failed to create msg");
+        const std::string permissions = "{\"name\":\"Permissions\",\"ohos.encaps.count\":1,"
+            "\"permissions\":[{\"ohos.permission.bool\":true}]}";
+        std::vector<uint8_t> permissionPayload(permissions.begin(), permissions.end());
+        permissionPayload.push_back('\0');
+        ret = AppSpawnReqMsgAddExtInfo(reqHandle, MSG_EXT_NAME_JIT_PERMISSIONS,
+            permissionPayload.data(), static_cast<uint32_t>(permissionPayload.size()));
+        APPSPAWN_CHECK(ret == 0, break, "Failed to add permissions");
+        const std::string maxChildProcess = "16";  // any plain decimal is accepted
+        std::vector<uint8_t> maxChildPayload(maxChildProcess.begin(), maxChildProcess.end());
+        maxChildPayload.push_back('\0');
+        ret = AppSpawnReqMsgAddExtInfo(reqHandle, MSG_EXT_NAME_MAX_CHILD_PROCCESS_MAX,
+            maxChildPayload.data(), static_cast<uint32_t>(maxChildPayload.size()));
+        APPSPAWN_CHECK(ret == 0, break, "Failed to add maxChildProcess");
+        property = g_testHelper.GetAppProperty(clientHandle, reqHandle);
+        APPSPAWN_CHECK_ONLY_EXPER(property != nullptr, break);
+        ret = SpawnSetPermissions(property, &encapsInfo);
+    } while (0);
+
+    EXPECT_EQ(ret, 0);
+    ASSERT_NE(encapsInfo.encap, nullptr);
+    EXPECT_EQ(encapsInfo.encapsCount, 2u);
+    EXPECT_STREQ(encapsInfo.encap[1].key, "ohos.encaps.fork.count");
+    EXPECT_EQ(encapsInfo.encap[1].type, ENCAPS_INT);
+    EXPECT_EQ(encapsInfo.encap[1].value.intValue, static_cast<uint64_t>(16));
+    DeleteAppSpawningCtx(property);
+    AppSpawnClientDestroy(clientHandle);
+    FreeEncapsInfo(&encapsInfo);
+}
+
+HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_062, TestSize.Level0)
+{
+    // The NULL guard runs before the length check.
+    UserEncap encap = {};
+    EXPECT_EQ(AddPermissionStrToValue(nullptr, &encap), APPSPAWN_ARG_INVALID);
+    EXPECT_EQ(encap.value.ptrValue, nullptr);
 }
 
 HWTEST_F(AppSpawnCommonTest, App_Spawn_SetFdEnv, TestSize.Level0)
