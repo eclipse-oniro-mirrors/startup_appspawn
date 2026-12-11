@@ -229,7 +229,7 @@ std::string SandboxCommon::GetSandboxRootPath(const AppSpawningCtx *appProperty,
     std::string sandboxRootTemplate = SandboxCommonDef::g_sandBoxRootDir +
         std::to_string(dacInfo->appUid / UID_BASE) + "/" + isolatedFlagText.c_str() +
         SandboxCommonDef::g_variablePackageName + lockSuffix;
-    const std::string variableSandboxRoot = ReplaceSandboxRootVariablePackageName(appProperty, sandboxRootTemplate);
+    const std::string variableSandboxRoot = ReplaceVariablePackageName(appProperty, sandboxRootTemplate);
 
     APPSPAWN_CHECK_ONLY_EXPER(config != nullptr, sandboxRoot = variableSandboxRoot;
         return sandboxRoot);
@@ -822,6 +822,36 @@ std::vector<std::string> SandboxCommon::SplitString(std::string &str, const std:
     return result;
 }
 
+bool SandboxCommon::PrepareAtomicServiceDirStats(std::string &path, const std::string &variablePackageName,
+                                                 const char *bundleName, struct stat &pkgStat)
+{
+    struct stat st = {};
+    APPSPAWN_ONLY_EXPER(lstat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode), return false);
+
+    // Only proceed when variablePackageName is the last segment of path
+    // otherwise (e.g. system_optimize/<variablePackageName>/shader_cache) skip creation entirely
+    size_t lastSlash = path.find_last_of('/');
+    APPSPAWN_CHECK_LOGW(lastSlash != std::string::npos, return false,
+        "Invalid relative path %{public}s, skip", path.c_str());
+    std::string lastSegment = path.substr(lastSlash + 1);
+    APPSPAWN_CHECK_LOGW(lastSegment == variablePackageName, return false,
+        "variablePackageName is not the last component of path %{public}s, skip", path.c_str());
+
+    // The sibling PackageName dir always exists; inherit its DAC permission for the variablePackageName dir
+    std::string pkgPath = path;
+    pkgPath.replace(lastSlash + 1, variablePackageName.size(), bundleName);
+
+    // lstat to avoid following a symlinked sibling dir and copying unintended permissions
+    APPSPAWN_CHECK_LOGW(lstat(pkgPath.c_str(), &pkgStat) == 0, return false,
+        "lstat PackageName dir %{public}s failed, errno %{public}d, skip creating %{public}s",
+        pkgPath.c_str(), errno, path.c_str());
+    APPSPAWN_CHECK_LOGW(S_ISDIR(pkgStat.st_mode), return false,
+        "PackageName dir %{public}s is not a regular dir, skip creating %{public}s",
+        pkgPath.c_str(), path.c_str());
+
+    return true;
+}
+
 void SandboxCommon::MakeAtomicServiceDir(const AppSpawningCtx *appProperty, std::string path,
                                          std::string variablePackageName)
 {
@@ -830,19 +860,22 @@ void SandboxCommon::MakeAtomicServiceDir(const AppSpawningCtx *appProperty, std:
     if (path.find("/mnt/share") != std::string::npos) {
         path = "/data/service/el2/" + std::to_string(dacInfo->appUid / UID_BASE) + "/share/" + variablePackageName;
     }
-    struct stat st = {};
-    if (stat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) {
+    while (!path.empty() && path.back() == '/') {
+        path.pop_back();
+    }
+
+    const char *bundleName = GetBundleName(appProperty);
+    APPSPAWN_CHECK(bundleName != nullptr, return, "No bundle name for prepare path %{public}s", path.c_str());
+    struct stat pkgStat = {};
+    if (!PrepareAtomicServiceDirStats(path, variablePackageName, bundleName, pkgStat)) {
         return;
     }
 
     int ret = mkdir(path.c_str(), S_IRWXU);
     APPSPAWN_CHECK(ret == 0, return, "mkdir %{public}s failed, errno %{public}d", path.c_str(), errno);
 
-    if (path.find("/database") != std::string::npos || path.find("/data/service/el2") != std::string::npos) {
-        ret = chmod(path.c_str(), S_IRWXU | S_IRWXG | S_ISGID);
-    } else if (path.find("/log") != std::string::npos) {
-        ret = chmod(path.c_str(), S_IRWXU | S_IRWXG);
-    }
+    // Inherit DAC permission from the sibling bundleName dir
+    ret = chmod(path.c_str(), pkgStat.st_mode & SandboxCommonDef::ALL_FILE_MODE_BITS);
     APPSPAWN_CHECK(ret == 0, return, "chmod %{public}s failed, errno %{public}d", path.c_str(), errno);
 
 #ifdef WITH_SELINUX
@@ -864,15 +897,30 @@ void SandboxCommon::MakeAtomicServiceDir(const AppSpawningCtx *appProperty, std:
             path.c_str(), hapFileInfo.apl.c_str(), ret);
     }
 #endif
-    if (path.find("/base") != std::string::npos || path.find("/data/service/el2") != std::string::npos) {
-        ret = chown(path.c_str(), dacInfo->appUid, dacInfo->gid);
-    } else if (path.find("/database") != std::string::npos) {
-        ret = chown(path.c_str(), dacInfo->appUid, DecodeGid("ddms"));
-    } else if (path.find("/log") != std::string::npos) {
-        ret = chown(path.c_str(), dacInfo->appUid, DecodeGid("log"));
-    }
+    ret = chown(path.c_str(), pkgStat.st_uid, pkgStat.st_gid);
     APPSPAWN_CHECK(ret == 0, return, "chown %{public}s failed, errno %{public}d", path.c_str(), errno);
     return;
+}
+
+void SandboxCommon::CreateAtomicServiceDirIfNeeded(const AppSpawningCtx *appProperty,
+                                                   const std::string &tmpSrcPath, const std::string &realSrcPath)
+{
+    if (!CheckAppSpawnMsgFlag(appProperty->message, TLV_MSG_FLAGS, APP_FLAGS_ATOMIC_SERVICE)) {
+        return;
+    }
+    if (tmpSrcPath.find(SandboxCommonDef::g_variablePackageName) == std::string::npos) {
+        return;
+    }
+    if (realSrcPath.empty()) {
+        return;
+    }
+    AppSpawnMsgBundleInfo *bundleInfo =
+        reinterpret_cast<AppSpawnMsgBundleInfo *>(GetAppProperty(appProperty, TLV_BUNDLE_INFO));
+    APPSPAWN_CHECK(bundleInfo != nullptr, return, "No bundle info in msg %{public}s", GetBundleName(appProperty));
+    std::string accountId = GetExtraInfoByType(appProperty, MSG_EXT_NAME_ACCOUNT_ID);
+    std::ostringstream variablePackageName;
+    variablePackageName << "+auid-" << accountId << "+" << bundleInfo->bundleName;
+    MakeAtomicServiceDir(appProperty, realSrcPath, variablePackageName.str());
 }
 
 int SandboxCommon::GetVarPackageNameType(const AppSpawningCtx *appProperty, uint32_t appIndex)
@@ -906,78 +954,26 @@ std::string SandboxCommon::ReplaceVariablePackageName(const AppSpawningCtx *appP
 
     std::ostringstream variablePackageName;
     switch (type) {
-        case SANDBOX_PACKAGENAME_DEFAULT:    // 0 default
+        case SANDBOX_PACKAGENAME_DEFAULT:               // 0 default
             variablePackageName << bundleInfo->bundleName;
             break;
-        case SANDBOX_PACKAGENAME_CLONE:    // 1 +clone-bundleIndex+packageName
+        case SANDBOX_PACKAGENAME_CLONE:                 // 1 +clone-bundleIndex+packageName
             variablePackageName << "+clone-" << appIndex << "+" << bundleInfo->bundleName;
             break;
-        case SANDBOX_PACKAGENAME_EXTENSION: {  // 2 +extension-<extensionType>+packageName
+        case SANDBOX_PACKAGENAME_EXTENSION: {           // 2 +extension-<extensionType>+packageName
             APPSPAWN_CHECK(extension != nullptr, return "", "Invalid extension data ");
             variablePackageName << "+extension-" << extension << "+" << bundleInfo->bundleName;
             break;
         }
-        case SANDBOX_PACKAGENAME_CLONE_AND_EXTENSION: {  // 3 +clone-bundleIndex+extension-<extensionType>+packageName
+        case SANDBOX_PACKAGENAME_CLONE_AND_EXTENSION: { // 3 +clone-bundleIndex+extension-<extensionType>+packageName
             APPSPAWN_CHECK(extension != nullptr, return "", "Invalid extension data ");
             variablePackageName << "+clone-" << appIndex << "+extension" << "-" <<
                 extension << "+" << bundleInfo->bundleName;
             break;
         }
-        case SANDBOX_PACKAGENAME_ATOMIC_SERVICE: {  // 4 +auid-<accountId>+packageName
+        case SANDBOX_PACKAGENAME_ATOMIC_SERVICE: {      // 4 +auid-<accountId>+packageName
             std::string accountId = GetExtraInfoByType(appProperty, MSG_EXT_NAME_ACCOUNT_ID);
             variablePackageName << "+auid-" << accountId << "+" << bundleInfo->bundleName;
-            std::string atomicServicePath = path;
-            atomicServicePath = ReplaceAllVariables(atomicServicePath, SandboxCommonDef::g_variablePackageName,
-                                                    variablePackageName.str());
-            MakeAtomicServiceDir(appProperty, atomicServicePath, variablePackageName.str());
-            break;
-        }
-        default:
-            variablePackageName << bundleInfo->bundleName;
-            break;
-    }
-    tmpSandboxPath = ReplaceAllVariables(tmpSandboxPath, SandboxCommonDef::g_variablePackageName,
-                                         variablePackageName.str());
-    return tmpSandboxPath;
-}
-
-std::string SandboxCommon::ReplaceSandboxRootVariablePackageName(const AppSpawningCtx *appProperty,
-    const std::string &path)
-{
-    std::string tmpSandboxPath = path;
-    AppSpawnMsgBundleInfo *bundleInfo =
-        reinterpret_cast<AppSpawnMsgBundleInfo *>(GetAppProperty(appProperty, TLV_BUNDLE_INFO));
-    APPSPAWN_CHECK(bundleInfo != nullptr, return "", "No bundle info in msg %{public}s", GetBundleName(appProperty));
-    uint32_t appIndex = bundleInfo->bundleIndex;
-    int type = GetVarPackageNameType(appProperty, appIndex);
-    char *extension = reinterpret_cast<char *>(GetAppSpawnMsgExtInfo(appProperty->message,
-        MSG_EXT_NAME_APP_EXTENSION, nullptr));
-
-    std::ostringstream variablePackageName;
-    switch (type) {
-        case SANDBOX_PACKAGENAME_DEFAULT:    // 0 default
-            variablePackageName << bundleInfo->bundleName;
-            break;
-        case SANDBOX_PACKAGENAME_CLONE:    // 1 +clone-bundleIndex+packageName
-            variablePackageName << "+clone-" << appIndex << "+" << bundleInfo->bundleName;
-            break;
-        case SANDBOX_PACKAGENAME_EXTENSION: {  // 2 +extension-<extensionType>+packageName
-            APPSPAWN_CHECK(extension != nullptr, return "", "Invalid extension data ");
-            variablePackageName << "+extension-" << extension << "+" << bundleInfo->bundleName;
-            break;
-        }
-        case SANDBOX_PACKAGENAME_CLONE_AND_EXTENSION: {  // 3 +clone-bundleIndex+extension-<extensionType>+packageName
-            APPSPAWN_CHECK(extension != nullptr, return "", "Invalid extension data ");
-            variablePackageName << "+clone-" << appIndex << "+extension" << "-" <<
-                extension << "+" << bundleInfo->bundleName;
-            break;
-        }
-        case SANDBOX_PACKAGENAME_ATOMIC_SERVICE: {  // 4 +auid-<accountId>+packageName
-            std::string accountId = GetExtraInfoByType(appProperty, MSG_EXT_NAME_ACCOUNT_ID);
-            variablePackageName << "+auid-" << accountId << "+" << bundleInfo->bundleName;
-            std::string atomicServicePath = path;
-            atomicServicePath = ReplaceAllVariables(atomicServicePath, SandboxCommonDef::g_variablePackageName,
-                                                    variablePackageName.str());
             break;
         }
         default:

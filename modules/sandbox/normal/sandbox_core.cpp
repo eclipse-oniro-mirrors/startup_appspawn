@@ -751,15 +751,15 @@ int32_t SandboxCore::ProcessMountPointCommmon(
 
     std::string paramSrcPath = "";
     bool usingFusePath = false;
-    const char *srcPathChr = ResolveMountSrcPath(mntPoint, params, paramSrcPath, usingFusePath);
-    APPSPAWN_ONLY_EXPER(srcPathChr == nullptr && paramSrcPath.empty(), return 0);
-    const char *sandboxPathChr = GetStringFromJsonObj(mntPoint, SandboxCommonDef::g_sandBoxPath);
+    const char *tmpSrcPathChr = ResolveMountSrcPath(mntPoint, params, paramSrcPath, usingFusePath);
+    APPSPAWN_ONLY_EXPER(tmpSrcPathChr == nullptr && paramSrcPath.empty(), return 0);
 
-    std::string srcPath = srcPathChr == nullptr ? paramSrcPath : srcPathChr;
-    std::string sandboxPath(sandboxPathChr != nullptr ? sandboxPathChr : "");
-    srcPath = SandboxCommon::ConvertToRealPath(params.appProperty, srcPath);
+    std::string tmpSrcPath = tmpSrcPathChr == nullptr ? paramSrcPath : tmpSrcPathChr;
+    std::string srcPath = SandboxCommon::ConvertToRealPath(params.appProperty, tmpSrcPath);
+    SandboxCommon::CreateAtomicServiceDirIfNeeded(params.appProperty, tmpSrcPath, srcPath);
     APPSPAWN_CHECK_ONLY_EXPER(SandboxCommon::IsCreateSandboxPathEnabled(mntPoint, srcPath), return 0);
-    sandboxPath = GetSandboxPath(params.appProperty, mntPoint, params.section, params.sandboxRoot);
+    std::string sandboxPath = GetSandboxPath(params.appProperty, mntPoint, params.section, params.sandboxRoot);
+
     SandboxMountConfig mountConfig = {0};
     SandboxCommon::GetSandboxMountConfig(params.appProperty, params.section, mntPoint, mountConfig);
     SharedMountArgs arg = {
@@ -1862,20 +1862,22 @@ int32_t SandboxCore::DoMountDebugPoints(
     int atomicService = CheckAppSpawnMsgFlag(appProperty->message, TLV_MSG_FLAGS, APP_FLAGS_ATOMIC_SERVICE);
 
     auto processor = [pathType, &sandboxRoot, &atomicService, &appProperty](cJSON *mntPoint) {
-        const char *srcPathChr = GetStringFromJsonObj(mntPoint, SandboxCommonDef::g_srcPath);
-        const char *sandboxPathChr = GetStringFromJsonObj(mntPoint, SandboxCommonDef::g_sandBoxPath);
-        if (srcPathChr == nullptr || sandboxPathChr == nullptr) {
+        const char *tmpSrcPathChr = GetStringFromJsonObj(mntPoint, SandboxCommonDef::g_srcPath);
+        const char *tmpSandboxPathChr = GetStringFromJsonObj(mntPoint, SandboxCommonDef::g_sandBoxPath);
+        if (tmpSrcPathChr == nullptr || tmpSandboxPathChr == nullptr) {
             return 0;
         }
-        std::string srcPath(srcPathChr);
-        std::string sandboxPath(sandboxPathChr);
-        srcPath = SandboxCommon::ConvertToRealPath(appProperty, srcPath);
-        sandboxPath = GetSandboxPath(appProperty, mntPoint, SandboxCommonDef::g_debughap, sandboxRoot);
+        std::string tmpSrcPath(tmpSrcPathChr);
+        std::string srcPath = SandboxCommon::ConvertToRealPath(appProperty, tmpSrcPath);
+        SandboxCommon::CreateAtomicServiceDirIfNeeded(appProperty, tmpSrcPath, srcPath);
+
+        std::string sandboxPath = GetSandboxPath(appProperty, mntPoint, SandboxCommonDef::g_debughap, sandboxRoot);
         if (access(sandboxPath.c_str(), F_OK) == 0) {
             APPSPAWN_CHECK(atomicService, return 0, "sandbox path already exist");
             APPSPAWN_CHECK(umount2(sandboxPath.c_str(), MNT_DETACH) == 0, return 0,
                 "umount sandbox path failed, errno is %{public}d %{public}s", errno, sandboxPath.c_str());
         }
+
         SandboxMountConfig mountConfig = {0};
         SandboxCommon::GetSandboxMountConfig(appProperty, SandboxCommonDef::g_debughap, mntPoint, mountConfig);
         SharedMountArgs arg = {

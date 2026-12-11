@@ -108,8 +108,8 @@ public:
     // 路径处理
     static int GetVarPackageNameType(const AppSpawningCtx *appProperty, uint32_t appIndex);
     static std::string ReplaceVariablePackageName(const AppSpawningCtx *appProperty, const std::string &path);
-    static std::string ReplaceSandboxRootVariablePackageName(const AppSpawningCtx *appProperty,
-        const std::string &path);
+    static void CreateAtomicServiceDirIfNeeded(const AppSpawningCtx *appProperty,
+                                               const std::string &tmpSrcPath, const std::string &realSrcPath);
 
 private:
     // 加载配置文件
@@ -134,6 +134,8 @@ private:
     static void CheckMountStatus(const std::string &path);
 
     // 路径处理
+    static bool PrepareAtomicServiceDirStats(std::string &path, const std::string &variablePackageName,
+                                             const char *bundleName, struct stat &pkgStat);
     static void MakeAtomicServiceDir(const AppSpawningCtx *appProperty, std::string path,
                                      std::string variablePackageName);
     static std::string ReplaceHostUserId(const AppSpawningCtx *appProperty, const std::string &path);
