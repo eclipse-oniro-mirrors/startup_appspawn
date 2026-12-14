@@ -1632,6 +1632,61 @@ int32_t SandboxCore::SetDecWithDir(const AppSpawningCtx *appProperty, uint32_t u
     return 0;
 }
 
+// Deliver the Download dir dec rule for checkpoint workers, without the
+// g_decPolicyInfos global cache: one local rule, immediate ioctl.
+int32_t SandboxCore::SetDecDownloadPolicy(const AppSpawningCtx *appProperty)
+{
+    AppSpawnMsgAccessToken *tokenInfo = reinterpret_cast<AppSpawnMsgAccessToken *>(
+        GetAppProperty(appProperty, TLV_ACCESS_TOKEN_INFO));
+    APPSPAWN_CHECK(tokenInfo != nullptr, return APPSPAWN_MSG_INVALID, "Get token id failed.");
+
+    AppSpawnMsgBundleInfo *bundleInfo = reinterpret_cast<AppSpawnMsgBundleInfo *>(
+        GetAppProperty(appProperty, TLV_BUNDLE_INFO));
+    APPSPAWN_CHECK(bundleInfo != nullptr, return APPSPAWN_MSG_INVALID, "No bundle info in msg");
+
+    // atomic-service takes precedence over clone, matching SetDecWithDir
+    bool isCloneApp = CheckAppSpawnMsgFlag(appProperty->message, TLV_MSG_FLAGS, APP_FLAGS_CLONE_ENABLE) &&
+        (bundleInfo->bundleIndex > 0) &&
+        (!CheckAppSpawnMsgFlag(appProperty->message, TLV_MSG_FLAGS, APP_FLAGS_ATOMIC_SERVICE));
+    std::string dir = "/storage/Users/currentUser/Download/";
+    if (isCloneApp) {
+        std::ostringstream clonePackageName;
+        SandboxCore::BuildClonePackageName(bundleInfo, clonePackageName);
+        dir += clonePackageName.str();
+    } else {
+        dir += bundleInfo->bundleName;
+    }
+
+    IoctlDecPolicyBatch batchInfo = {0};
+    batchInfo.tokenId = tokenInfo->accessTokenIdEx;
+    batchInfo.pathNum = 1;
+    batchInfo.userId = 0;
+    batchInfo.flag = false;
+    batchInfo.path[0].path = const_cast<char *>(dir.c_str());
+    batchInfo.path[0].pathLen = static_cast<uint32_t>(dir.length());
+    batchInfo.path[0].mode = SANDBOX_MODE_WRITE | SANDBOX_MODE_READ;
+    batchInfo.path[0].flag = false;
+
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    batchInfo.timestamp = ts.tv_sec * APPSPAWN_SEC_TO_NSEC + ts.tv_nsec;
+
+    int fd = open(DEV_DEC, O_RDWR);
+    APPSPAWN_CHECK(fd >= 0, return APPSPAWN_SYSTEM_ERROR,
+        "SetDecDownloadPolicy open dec failed errno %{public}d", errno);
+    // Non-zero return is for the caller to log only; never aborts the spawn.
+    int ret = ioctl(fd, SET_DEC_POLICY_CMD, &batchInfo);
+    if (ret < 0) {
+        APPSPAWN_LOGE("SetDecDownloadPolicy ioctl failed errno %{public}d dir %{public}s", errno, dir.c_str());
+        ret = APPSPAWN_SYSTEM_ERROR;
+    } else {
+        APPSPAWN_LOGI("SetDecDownloadPolicy success dir %{public}s", dir.c_str());
+        ret = 0;
+    }
+    close(fd);
+    return ret;
+}
+
 int32_t SandboxCore::SetDecPolicyWithPermission(const AppSpawningCtx *appProperty, SandboxMountConfig &mountConfig)
 {
     if (mountConfig.decPaths.size() == 0) {

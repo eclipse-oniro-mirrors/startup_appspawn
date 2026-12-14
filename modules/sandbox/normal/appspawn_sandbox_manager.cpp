@@ -98,6 +98,26 @@ static int InstallDebugSandbox(AppSpawnMgr *content, AppSpawningCtx *property)
     return OHOS::AppSpawn::SandboxCore::InstallDebugSandbox(content, property);
 }
 
+// Deliver the Download dir dec rule for checkpoint worker requests only.
+// Must always return 0: the worker is already alive when this hook runs, and
+// a non-zero return would abort the spawn after creation.
+static int SpawnWorkerDecPolicy(AppSpawnMgr *content, AppSpawningCtx *property)
+{
+    APPSPAWN_CHECK(content != nullptr && property != nullptr, return 0, "Invalid param for worker dec policy");
+    if (!IsAppSpawnMode(content)) {
+        return 0;
+    }
+    if (CheckAppMsgFlagsSet(property, APP_FLAGS_SPAWN_IMAGE_PROCESS)) {
+        return 0;
+    }
+    if (GetAppSpawnMsgInfo(property->message, TLV_CHECK_POINT_INFO) == nullptr) {
+        return 0;
+    }
+    int32_t ret = OHOS::AppSpawn::SandboxCore::SetDecDownloadPolicy(property);
+    APPSPAWN_CHECK_ONLY_LOGW(ret == 0, "SpawnWorkerDecPolicy ret %{public}d, worker Download dec missing", ret);
+    return 0;
+}
+
 MODULE_CONSTRUCTOR(void)
 {
     APPSPAWN_LOGV("Load sandbox module ...");
@@ -107,6 +127,9 @@ MODULE_CONSTRUCTOR(void)
     (void)AddAppSpawnHook(STAGE_PARENT_PRE_FORK, HOOK_PRIO_COMMON, SpawnMountDirToShared);
     (void)AddAppSpawnHook(STAGE_CHILD_EXECUTE, HOOK_PRIO_SANDBOX, SetAppSandboxProperty);
     (void)AddAppSpawnHook(STAGE_CREATE_SUBSPAWN_EXECUTE, HOOK_PRIO_SANDBOX, SetAppSandboxProperty);
+    // Runs after CreateWorkerProcessHook: skipped automatically when worker
+    // creation fails (HOOK_STOP_WHEN_ERROR aborts the chain).
+    (void)AddAppSpawnHook(STAGE_PARENT_BOOT_IMG, HOOK_PRIO_SANDBOX, SpawnWorkerDecPolicy);
     (void)AddAppSpawnHook(STAGE_PARENT_UNINSTALL, HOOK_PRIO_SANDBOX, UninstallDebugSandbox);
     (void)AddAppSpawnHook(STAGE_PARENT_PRE_FORK, HOOK_PRIO_SANDBOX, InstallDebugSandbox);
     (void)AddServerStageHook(STAGE_SERVER_EXIT, HOOK_PRIO_SANDBOX,
