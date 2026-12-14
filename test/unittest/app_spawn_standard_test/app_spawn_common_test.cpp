@@ -2582,17 +2582,29 @@ static std::string BuildEncapsPermissionArray(uint32_t count)
     return text + "]";
 }
 
+/**
+ * @brief WriteEncapsInfo 入参 encapsInfo 为 NULL 时返回 APPSPAWN_ARG_INVALID
+ *
+ */
 HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_038, TestSize.Level0)
 {
     EXPECT_EQ(WriteEncapsInfo(0, ENCAPS_PERMISSION_TYPE_MODE, nullptr, 0), APPSPAWN_ARG_INVALID);
 }
 
+/**
+ * @brief WriteEncapsInfo 的 encapsType 非合法类型时走 default 分支返回 APPSPAWN_ARG_INVALID
+ *
+ */
 HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_039, TestSize.Level0)
 {
     UserEncaps encapsInfo = {};
     EXPECT_EQ(WriteEncapsInfo(0, ENCAPS_MAX_TYPE_MODE, &encapsInfo, 0), APPSPAWN_ARG_INVALID);
 }
 
+/**
+ * @brief WriteEncapsInfo 的 ioctl 调用失败时把错误码返回给调用方（ioctl 已桩为 IoctlStub，需注入失败）
+ *
+ */
 HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_040, TestSize.Level0)
 {
     UserEncaps encapsInfo = {};
@@ -2601,6 +2613,10 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_040, TestSize.Level0)
     SetIoctlResult(0);
 }
 
+/**
+ * @brief GetEncapsPermissions 入参文档为 NULL 时返回 NULL 且不改动出参 count
+ *
+ */
 HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_041, TestSize.Level0)
 {
     int count = -1;
@@ -2608,6 +2624,10 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_041, TestSize.Level0)
     EXPECT_EQ(count, -1);
 }
 
+/**
+ * @brief 缺少 ohos.encaps.count 字段时 GetEncapsPermissions 返回 NULL
+ *
+ */
 HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_042, TestSize.Level0)
 {
     cJSON *json = cJSON_Parse("{\"permissions\":[{\"a\":1}]}");
@@ -2618,6 +2638,10 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_042, TestSize.Level0)
     cJSON_Delete(json);
 }
 
+/**
+ * @brief 缺少 permissions 字段时 GetEncapsPermissions 返回 NULL
+ *
+ */
 HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_043, TestSize.Level0)
 {
     cJSON *json = cJSON_Parse("{\"ohos.encaps.count\":1}");
@@ -2628,6 +2652,10 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_043, TestSize.Level0)
     cJSON_Delete(json);
 }
 
+/**
+ * @brief encaps 条目数恰好达到上限 64 时 GetEncapsPermissions 正常返回
+ *
+ */
 HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_044, TestSize.Level0)
 {
     const std::string items = BuildEncapsPermissionArray(ENCAPS_COUNT_LIMIT);
@@ -2642,6 +2670,10 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_044, TestSize.Level0)
     cJSON_Delete(json);
 }
 
+/**
+ * @brief encaps 条目数超过上限 64 时 GetEncapsPermissions 返回 NULL 并把 count 置为 0
+ *
+ */
 HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_045, TestSize.Level0)
 {
     const std::string items = BuildEncapsPermissionArray(ENCAPS_COUNT_LIMIT + 1);
@@ -2655,6 +2687,10 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_045, TestSize.Level0)
     cJSON_Delete(json);
 }
 
+/**
+ * @brief 权限成员下标越界时 AddMembersToEncapsInfo 返回 APPSPAWN_ERROR_UTILS_DECODE_JSON_FAIL
+ *
+ */
 HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_046, TestSize.Level0)
 {
     cJSON *permissions = cJSON_Parse("[{\"first\":1}]");
@@ -2668,6 +2704,10 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_046, TestSize.Level0)
     cJSON_Delete(permissions);
 }
 
+/**
+ * @brief 权限对象不含任何成员时 AddMembersToEncapsInfo 返回 APPSPAWN_ERROR_UTILS_DECODE_JSON_FAIL
+ *
+ */
 HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_047, TestSize.Level0)
 {
     cJSON *permissions = cJSON_Parse("[{}]");
@@ -2681,6 +2721,10 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_047, TestSize.Level0)
     cJSON_Delete(permissions);
 }
 
+/**
+ * @brief 字符串权限取 JSON 数组首元素作为取值，成功时类型为 ENCAPS_CHAR_ARRAY
+ *
+ */
 HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_048, TestSize.Level0)
 {
     UserEncap encap = {};
@@ -2692,6 +2736,10 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_048, TestSize.Level0)
     free(encap.value.ptrValue);
 }
 
+/**
+ * @brief 字符串权限取值不是合法 JSON 时返回 APPSPAWN_ERROR_UTILS_CREATE_JSON_FAIL
+ *
+ */
 HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_049, TestSize.Level0)
 {
     UserEncap encap = {};
@@ -2699,6 +2747,10 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_049, TestSize.Level0)
     EXPECT_EQ(encap.value.ptrValue, nullptr);
 }
 
+/**
+ * @brief 字符串权限取值恰好达到 512 字节上限（4 字节 JSON 包裹加 1 字节结束符）时处理成功
+ *
+ */
 HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_050, TestSize.Level0)
 {
     const std::string value(ENCAPS_VALUE_LIMIT_BYTES - 5, 'a');
@@ -2712,6 +2764,10 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_050, TestSize.Level0)
     free(encap.value.ptrValue);
 }
 
+/**
+ * @brief int 数组权限按元素顺序拷贝到 encap 中
+ *
+ */
 HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_051, TestSize.Level0)
 {
     cJSON *json = cJSON_Parse("[7,-3,42]");
@@ -2729,6 +2785,10 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_051, TestSize.Level0)
     cJSON_Delete(json);
 }
 
+/**
+ * @brief int 数组元素个数达到 512 字节上限 128 个时处理成功
+ *
+ */
 HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_052, TestSize.Level0)
 {
     const std::string text = BuildEncapsNumberArray(ENCAPS_INT_ITEMS_LIMIT);
@@ -2741,6 +2801,10 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_052, TestSize.Level0)
     cJSON_Delete(json);
 }
 
+/**
+ * @brief int 数组元素个数超过 512 字节上限时返回 APPSPAWN_ARG_INVALID
+ *
+ */
 HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_053, TestSize.Level0)
 {
     const std::string text = BuildEncapsNumberArray(ENCAPS_INT_ITEMS_LIMIT + 1);
@@ -2753,6 +2817,10 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_053, TestSize.Level0)
     cJSON_Delete(json);
 }
 
+/**
+ * @brief bool 数组权限按元素顺序拷贝为标志位
+ *
+ */
 HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_054, TestSize.Level0)
 {
     cJSON *json = cJSON_Parse("[true,false,true]");
@@ -2770,6 +2838,10 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_054, TestSize.Level0)
     cJSON_Delete(json);
 }
 
+/**
+ * @brief bool 数组元素个数达到 512 字节上限时处理成功
+ *
+ */
 HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_055, TestSize.Level0)
 {
     const std::string text = BuildEncapsBoolArray(ENCAPS_VALUE_LIMIT_BYTES);
@@ -2782,6 +2854,10 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_055, TestSize.Level0)
     cJSON_Delete(json);
 }
 
+/**
+ * @brief bool 数组元素个数超过 512 字节上限时返回 APPSPAWN_ARG_INVALID
+ *
+ */
 HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_056, TestSize.Level0)
 {
     const std::string text = BuildEncapsBoolArray(ENCAPS_VALUE_LIMIT_BYTES + 1);
@@ -2794,6 +2870,10 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_056, TestSize.Level0)
     cJSON_Delete(json);
 }
 
+/**
+ * @brief bool 权限取值为 false 时类型为 ENCAPS_BOOL 且取值为 0
+ *
+ */
 HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_057, TestSize.Level0)
 {
     cJSON *json = cJSON_Parse("{\"flag\":false}");
@@ -2806,6 +2886,10 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_057, TestSize.Level0)
     cJSON_Delete(json);
 }
 
+/**
+ * @brief FreeEncapsInfo 入参为 NULL 或空容器时不产生异常
+ *
+ */
 HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_058, TestSize.Level0)
 {
     FreeEncapsInfo(nullptr);
@@ -2814,6 +2898,10 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_058, TestSize.Level0)
     EXPECT_EQ(empty.encap, nullptr);
 }
 
+/**
+ * @brief FreeEncapsInfo 释放数组型取值并把 encap 置为 NULL
+ *
+ */
 HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_059, TestSize.Level0)
 {
     UserEncaps encapsInfo = {};
@@ -2830,6 +2918,10 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_059, TestSize.Level0)
     EXPECT_EQ(encapsInfo.encap, nullptr);
 }
 
+/**
+ * @brief FreeEncapsInfo 不释放标量型取值且保持条目计数不变
+ *
+ */
 HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_060, TestSize.Level0)
 {
     UserEncaps encapsInfo = {};
@@ -2845,6 +2937,10 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_060, TestSize.Level0)
     EXPECT_EQ(encapsInfo.encapsCount, 2u);
 }
 
+/**
+ * @brief 非 native 消息携带 fork 上限时追加 ohos.encaps.fork.count 条目
+ *
+ */
 HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_061, TestSize.Level0)
 {
     AppSpawnClientHandle clientHandle = nullptr;
@@ -2886,6 +2982,10 @@ HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_061, TestSize.Level0)
     FreeEncapsInfo(&encapsInfo);
 }
 
+/**
+ * @brief AddPermissionStrToValue 入参为 NULL 时返回 APPSPAWN_ARG_INVALID
+ *
+ */
 HWTEST_F(AppSpawnCommonTest, App_Spawn_Encaps_062, TestSize.Level0)
 {
     UserEncap encap = {};
