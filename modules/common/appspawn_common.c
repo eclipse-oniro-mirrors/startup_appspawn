@@ -646,25 +646,28 @@ APPSPAWN_STATIC int SetAppUidGid(const AppSpawnMgr *content, const AppSpawningCt
                 "not supported by spawn.seccomp.policy", pl->uid, pl->gid);
             return APPSPAWN_ARG_INVALID;
         }
-    } else {
+    }
+    if (pl->uidFrom == POLICY_SRC_TLV_DAC) {
         // set gid
         ret = setresgid(dacInfo->gid, dacInfo->gid, dacInfo->gid);
         APPSPAWN_CHECK(ret == 0, return errno, "setgid(%{public}u) failed: %{public}d", dacInfo->gid, errno);
+    }
 
-        StartAppspawnTrace("SetSeccompFilter");
-        ret = SetSeccompFilter(content, property);
-        FinishAppspawnTrace();
-        APPSPAWN_CHECK(ret == 0, return ret, "Failed to set setSeccompFilter");
+    StartAppspawnTrace("SetSeccompFilter");
+    ret = SetSeccompFilter(content, property);
+    FinishAppspawnTrace();
+    APPSPAWN_CHECK(ret == 0, return ret, "Failed to set setSeccompFilter");
 
+    if (pl->uidFrom == POLICY_SRC_TLV_DAC) {
         /* If the effective user ID is changed from 0 to nonzero,
         * then all capabilities are cleared from the effective set
         */
         ret = setresuid(dacInfo->uid, dacInfo->uid, dacInfo->uid);
         APPSPAWN_CHECK(ret == 0, return errno, "setuid(%{public}u) failed: %{public}d", dacInfo->uid, errno);
+    }
 
-        if (creatingInstance) {
-            return 0;
-        }
+    if (creatingInstance) {
+        return 0;
     }
 
     char *userIdStr = (char *)GetAppSpawnMsgExtInfo(property->message, MSG_EXT_NAME_USERID, NULL);
