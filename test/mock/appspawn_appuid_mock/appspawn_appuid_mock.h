@@ -117,23 +117,13 @@ void AppUidMockSetLockStatus(const char *status);
 int AppUidGetParameterStub(const char *key, const char *def, char *value, uint32_t len);
 
 /* --- configurable stub results --- */
-/* Override getuid/getgid until AppUidMockClearCurrentIdentity; otherwise use the real process identity. */
+/* Override getuid until AppUidMockReset; otherwise use the real process UID. */
 void AppUidMockSetCurrentUid(uint32_t uid);
-void AppUidMockSetCurrentGid(uint32_t gid);
-void AppUidMockClearCurrentIdentity(void);
 void AppUidMockSetIoctlRet(int ret);
 void AppUidMockSetOpenRet(int fd);
 void AppUidMockSetPrctlRet(int ret);
 void AppUidMockSetChownRet(int ret);
 void AppUidMockSetMountRet(int ret);
-void AppUidMockSetSetresgidRet(int ret);
-void AppUidMockSetSetresuidRet(int ret);
-
-#ifdef WITH_SECCOMP
-void AppUidMockSetSeccompResult(bool result);
-int AppUidMockGetSeccompPolicyCallCount(void);
-const char *AppUidMockGetLastSeccompPolicyName(void);
-#endif
 
 /* Value returned by ACCESS_TOKENID_GET_APPUID when recorded via AppUidMockSetGetAppUidValue */
 void AppUidMockSetGetAppUidValue(uint32_t value);

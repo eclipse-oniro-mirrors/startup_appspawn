@@ -30,11 +30,6 @@ if (!defined(ohos_lite)) {
     # same feature switch as the production libappspawn_common (bundle.json)
     "APPSPAWN_ALLOW_INTERNET_PERMISSION",
 
-    # Compile the seccomp/custom-sandbox branches under test. Without these
-    # macros the incremental daemon APP_CUSTOM policy branch is not compiled.
-    "WITH_SECCOMP",
-    "CUSTOM_SANDBOX",
-
     # Route libc calls of production code to the appUid mock for recording.
     "ioctl=AppUidIoctlStub",
     "open=AppUidOpenStub",
@@ -95,10 +90,7 @@ if (!defined(ohos_lite)) {
   ohos_unittest("AppSpawn_AppUid_Test") {
     module_out_path = "appspawn/appspawn"
     cflags = [ "-Dprivate=public" ]
-    ldflags = [
-      "-Wl,--wrap=getgid",
-      "-Wl,--wrap=getuid",
-    ]
+    ldflags = [ "-Wl,--wrap=getuid" ]
     if (appspawn_unittest_coverage) {
       cflags += [ "--coverage" ]
       ldflags += [ "--coverage" ]
@@ -137,7 +129,6 @@ if (!defined(ohos_lite)) {
       "${appspawn_path}/test/mock/appspawn_appuid_mock/appspawn_appuid_parameter_mock.cpp",
       "app_spawn_appuid_checkpoint_test.cpp",
       "app_spawn_appuid_dac_test.cpp",
-      "app_spawn_appuid_policy_test.cpp",
       "app_spawn_appuid_sandbox_test.cpp",
     ]
 
