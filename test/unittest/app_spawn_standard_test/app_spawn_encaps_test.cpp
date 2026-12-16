@@ -25,7 +25,7 @@
 #include "appspawn_manager.h"
 #include "appspawn.h"
 #include "appspawn_encaps.h"
-#include "app_spawn_utils.h"
+#include "appspawn_utils.h"
 #include "app_spawn_stub.h"
 #include "app_spawn_test_helper.h"
 
