@@ -777,27 +777,29 @@ static int32_t SetFileDescriptors(const AppSpawnMgr *content, const AppSpawningC
         return (-errno);
     }
 
+    int32_t ret = 0;
     // stdin
     if (dup2(devNullFd, STDIN_FILENO) == -1) {
         APPSPAWN_LOGE("dup2 STDIN error: %{public}d", errno);
-        return (-errno);
-    }
-    // stdout
-    if (dup2(devNullFd, STDOUT_FILENO) == -1) {
+        ret = -errno;
+    } else if (dup2(devNullFd, STDOUT_FILENO) == -1) {
+        // stdout
         APPSPAWN_LOGE("dup2 STDOUT error: %{public}d", errno);
-        return (-errno);
-    }
-    // stderr
-    if (dup2(devNullFd, STDERR_FILENO) == -1) {
+        ret = -errno;
+    } else if (dup2(devNullFd, STDERR_FILENO) == -1) {
+        // stderr
         APPSPAWN_LOGE("dup2 STDERR error: %{public}d", errno);
-        return (-errno);
+        ret = -errno;
     }
 
+    // close devNullFd on both success and failure paths to avoid fd leak
     if (devNullFd > STDERR_FILENO) {
         close(devNullFd);
     }
-#endif
+    return ret;
+#else
     return 0;
+#endif
 }
 
 static int32_t CheckTraceStatus(void)
