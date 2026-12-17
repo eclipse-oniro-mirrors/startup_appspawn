@@ -116,7 +116,8 @@ static const char * const DISTRIBUTION_TYPE_MAP[] = {
     "crowdtesting",      // 4
     "enterprise_normal", // 5
     "enterprise_mdm",    // 6
-    "internaltesting"    // 7
+    "internaltesting",   // 7
+    "developer_id"       // 8
 };
 #define DISTRIBUTION_TYPE_MAP_SIZE (sizeof(DISTRIBUTION_TYPE_MAP) / sizeof(DISTRIBUTION_TYPE_MAP[0]))
 
@@ -767,7 +768,7 @@ APPSPAWN_STATIC int RebuildDistributionTypeTlv(uint32_t distributionType, ListNo
     int cpRet = memcpy_s(data, allocLen, distStr, distLen);
     APPSPAWN_CHECK(cpRet == 0, free(data); return -1, "Failed to copy distribution string");
 
-    APPSPAWN_LOGV("RebuildDistributionTypeTlv: Rebuilt: %{public}s", distStr);
+    APPSPAWN_LOGV("RebuildDistributionTypeTlv: Rebuilt: %{public}s, type: %{public}u", distStr, distributionType);
     int ret = AddExtTlv(head, MSG_EXT_NAME_APP_DISTRIBUTION_TYPE, DATA_TYPE_STRING, data, distLen);
     APPSPAWN_CHECK(ret == 0, free(data); return -1,
                   "Failed to add APP_DISTRIBUTION_TYPE TLV");
