@@ -763,13 +763,15 @@ APPSPAWN_STATIC int SetSchedPriority(const AppSpawnMgr *content, const AppSpawni
     return 0;
 }
 
-static int32_t SetFileDescriptors(const AppSpawnMgr *content, const AppSpawningCtx *property)
+APPSPAWN_STATIC int32_t SetFileDescriptors(const AppSpawnMgr *content, const AppSpawningCtx *property)
 {
     const SpawnPolicy *pl = ResolvePolicy(property);
     if (!pl->setFileDescriptors) {
         return 0;
     }
-#ifndef APPSPAWN_TEST
+    // The body re-points stdin/stdout/stderr of the calling process, so unit tests compile it only
+    // when they opt in (APPSPAWN_TEST_SET_FILE_DESCRIPTORS) and call it in a forked child.
+#if !defined(APPSPAWN_TEST) || defined(APPSPAWN_TEST_SET_FILE_DESCRIPTORS)
     // redirect stdin stdout stderr to /dev/null
     int devNullFd = open(DEVICE_NULL_STR, O_RDWR);
     if (devNullFd == -1) {
