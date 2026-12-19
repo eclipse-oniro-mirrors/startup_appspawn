@@ -80,6 +80,9 @@ struct ChildReport {
 };
 }  // namespace
 
+// __wrap_*/__real_* names are fixed by the linker --wrap contract, so the
+// reserved-identifier and naming checks do not apply to them.
+// NOLINTBEGIN(bugprone-reserved-identifier, readability-identifier-naming)
 extern "C" {
 // dup2 as renamed by --wrap=dup2, so that __wrap_dup2 can reach the real implementation.
 int __real_dup2(int oldFd, int newFd);
@@ -101,6 +104,7 @@ int __wrap_dup2(int oldFd, int newFd)
     return __real_dup2(oldFd, newFd);
 }
 }  // extern "C"
+// NOLINTEND(bugprone-reserved-identifier, readability-identifier-naming)
 
 namespace {
 bool IsDevNull(int fd)
