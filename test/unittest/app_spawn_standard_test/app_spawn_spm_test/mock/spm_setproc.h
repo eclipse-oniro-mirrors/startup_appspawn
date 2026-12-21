@@ -35,10 +35,12 @@ typedef struct {
 } SpmBlob;
 
 /**
- * @brief Describes a single SPM (Signed Permission Monitor) entry.
+ * @brief Describes a single SPM (Signed Permission Monitor) entry that maps a process identity
+ *        to its permission policy in the kernel.
  */
 typedef struct {
     uint32_t uid;
+    uint32_t appUid; /**< Application-level uid; parsed by kernel when SPM data version >= 2. */
     uint32_t tokenid;
     uint32_t tokenidAttr;
     uint32_t index;
@@ -62,7 +64,7 @@ typedef struct {
 // SPM reference count bitmap flags (for spmRefAdded field)
 #define SPM_REF_NONE      0x00  // No refcounts incremented
 #define SPM_REF_TOKENID   0x01  // bit 0: tokenid refcount incremented
-#define SPM_REF_UID       0x02  // bit 1: appUid refcount incremented
+#define SPM_REF_APPUID    0x02  // bit 1: appUid refcount incremented
 
 // SPM data allocation constants
 #define MAX_PERM_SIZE        8192   // Maximum permission bitmap size (bytes)
@@ -87,17 +89,17 @@ int SpmGetEntry(uint32_t tokenid, SpmData *entry);
 /**
  * @brief Increment uid active process refcount.
  */
-int SpmIncUidRefCnt(uint32_t uid, uint32_t spawnid);
+int SpmIncUidRefCnt(uint32_t appUid, uint32_t spawnid);
 
 /**
  * @brief Decrement uid active process refcount.
  */
-int SpmDecUidRefCnt(uint32_t uid, uint32_t spawnid);
+int SpmDecUidRefCnt(uint32_t appUid, uint32_t spawnid);
 
 /**
  * @brief Get uid active process refcount.
  */
-int SpmGetUidRefCnt(uint32_t uid, uint64_t *refcnt);
+int SpmGetUidRefCnt(uint32_t appUid, uint64_t *refcnt);
 
 /**
  * @brief Increment tokenid active process refcount.
