@@ -766,13 +766,15 @@ APPSPAWN_STATIC int SetSchedPriority(const AppSpawnMgr *content, const AppSpawni
     return 0;
 }
 
-static int32_t SetFileDescriptors(const AppSpawnMgr *content, const AppSpawningCtx *property)
+APPSPAWN_STATIC int32_t SetFileDescriptors(const AppSpawnMgr *content, const AppSpawningCtx *property)
 {
     const SpawnPolicy *pl = ResolvePolicy(property);
     if (!pl->setFileDescriptors) {
         return 0;
     }
-#ifndef APPSPAWN_TEST
+    // The body re-points stdin/stdout/stderr of the calling process, so unit tests compile it only
+    // when they opt in (APPSPAWN_TEST_SET_FILE_DESCRIPTORS) and call it in a forked child.
+#if !defined(APPSPAWN_TEST) || defined(APPSPAWN_TEST_SET_FILE_DESCRIPTORS)
     // redirect stdin stdout stderr to /dev/null
     int devNullFd = open(DEVICE_NULL_STR, O_RDWR);
     if (devNullFd == -1) {
@@ -780,27 +782,29 @@ static int32_t SetFileDescriptors(const AppSpawnMgr *content, const AppSpawningC
         return (-errno);
     }
 
+    int32_t ret = 0;
     // stdin
     if (dup2(devNullFd, STDIN_FILENO) == -1) {
         APPSPAWN_LOGE("dup2 STDIN error: %{public}d", errno);
-        return (-errno);
-    }
-    // stdout
-    if (dup2(devNullFd, STDOUT_FILENO) == -1) {
+        ret = -errno;
+    } else if (dup2(devNullFd, STDOUT_FILENO) == -1) {
+        // stdout
         APPSPAWN_LOGE("dup2 STDOUT error: %{public}d", errno);
-        return (-errno);
-    }
-    // stderr
-    if (dup2(devNullFd, STDERR_FILENO) == -1) {
+        ret = -errno;
+    } else if (dup2(devNullFd, STDERR_FILENO) == -1) {
+        // stderr
         APPSPAWN_LOGE("dup2 STDERR error: %{public}d", errno);
-        return (-errno);
+        ret = -errno;
     }
 
+    // close devNullFd on both success and failure paths to avoid fd leak
     if (devNullFd > STDERR_FILENO) {
         close(devNullFd);
     }
-#endif
+    return ret;
+#else
     return 0;
+#endif
 }
 
 static int32_t CheckTraceStatus(void)
