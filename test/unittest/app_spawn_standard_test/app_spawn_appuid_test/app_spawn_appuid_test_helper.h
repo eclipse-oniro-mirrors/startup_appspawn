@@ -45,6 +45,7 @@ constexpr uint64_t APPUID_TEST_ACCESS_TOKEN = 12345678;  // accessTokenIdEx fixt
 
 AppSpawningCtx *BuildAppUidProperty(const char *processName, uint32_t uid, uint32_t appUid,
     bool customSandbox, bool withUserId = false);
+AppSpawningCtx *BuildAppUidDaemonProperty(const char *processName, uint32_t uid, uint32_t appUid);
 AppSpawningCtx *BuildAppUidPropertyWithCheckpoint(const char *processName, uint32_t uid, uint32_t appUid,
     bool customSandbox, pid_t imgPid, uint64_t checkPointId);
 void CleanupAppUidProperty(AppSpawningCtx *property);
