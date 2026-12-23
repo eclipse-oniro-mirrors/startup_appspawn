@@ -545,6 +545,9 @@ int HnpPackageInfoGet(const char *packageName, HnpPackageInfo **packageInfoOut, 
                 cJSON_Delete(json);
                 return HNP_ERRNO_BASE_COPY_FAILED;
             }
+            /* 查询侧不做name校验: 保持对历史已落库数据的兼容, 旧版本落库的非法name数据
+             * 必须对卸载链路可见(HnpPackageInfoGet的唯一调用方即卸载流程), 否则该数据永远无法卸载清理;
+             * 卸载侧删除路径的边界由HnpRemoveEmptyDirChain的前缀+分隔符校验保证 */
             packageInfos[sum].hnpExist = hnpExist;
             sum++;
         }

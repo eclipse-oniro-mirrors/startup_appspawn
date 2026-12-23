@@ -554,7 +554,8 @@ int HnpCfgGetFromZip(const char *inputFile, HnpCfgInfo *hnpCfg)
         }
 
         unzOpenCurrentFile(zipFile);
-        cfgStream = malloc(fileInfo.uncompressed_size);
+        // +1字节手动补NUL: 下游cJSON_Parse依赖终止符, 防越界读
+        cfgStream = malloc(fileInfo.uncompressed_size + 1);
         if (cfgStream == NULL) {
             HNP_LOGE("malloc unsuccess. size=%{public}lu, errno=%{public}d", fileInfo.uncompressed_size, errno);
             unzClose(zipFile);
@@ -568,6 +569,7 @@ int HnpCfgGetFromZip(const char *inputFile, HnpCfgInfo *hnpCfg)
                 fileInfo.uncompressed_size, readSize);
             return HNP_ERRNO_BASE_FILE_READ_FAILED;
         }
+        cfgStream[fileInfo.uncompressed_size] = '\0';
         break;
     }
     unzClose(zipFile);
