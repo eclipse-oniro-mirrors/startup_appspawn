@@ -384,7 +384,7 @@ static int SendResponse(AppSpawnConnection *connection, const AppSpawnMsg *msg, 
 }
 
 // Report the terminal result once, before the request message is released.
-static void ReportSubspawnResult(const AppSpawnMsgNode *message, int result, pid_t pid)
+APPSPAWN_STATIC void ReportSubspawnResult(const AppSpawnMsgNode *message, int result, pid_t pid)
 {
 #ifdef APPSPAWN_HISYSEVENT
     if (message->msgHeader.msgType == MSG_SUBSPAWN_CREATE) {

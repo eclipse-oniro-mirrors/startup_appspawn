@@ -50,6 +50,8 @@ APPSPAWN_STATIC void AppendThreadToList(const char *tidName, const char *comm, c
 APPSPAWN_STATIC void ReportMultiThreadEvent(const char *serviceName, int count,
     const char *threadList, int truncated);
 
+APPSPAWN_STATIC void ReportSubspawnResult(const AppSpawnMsgNode *message, int result, pid_t pid);
+
 int RestoreconRecurse(const char *path)
 {
     (void)path;
@@ -725,5 +727,113 @@ HWTEST_F(AppSpawnStartServiceTest, StartSpawnService_NoDefaultLoop_013, TestSize
     ASSERT_NE(content, nullptr);
     EXPECT_NE(((AppSpawnMgr *)content)->server, nullptr);
     AppSpawnDestroyContent(content);
+}
+
+// ReportSubspawnResult's hisysevent branch is compiled only when APPSPAWN_HISYSEVENT
+// is defined for the whole AppSpawn_StartService_Test target (see BUILD.gn defines).
+#ifndef APPSPAWN_HISYSEVENT
+#error "AppSpawn_StartService_Test requires APPSPAWN_HISYSEVENT for ReportSubspawnResult coverage"
+#endif
+
+namespace {
+// Minimal decoded message node carrying (or omitting) the TLV_BUNDLE_INFO TLV.
+struct SubspawnReportFixture {
+    std::vector<uint8_t> buffer;
+    std::vector<uint32_t> tlvOffset;
+    AppSpawnMsgNode node = {};
+
+    explicit SubspawnReportFixture(uint32_t msgType, const std::string &bundleName = "", bool withBundle = false)
+    {
+        node.msgHeader.msgType = msgType;
+        if (!withBundle) {
+            return;
+        }
+        const size_t tlvSize = sizeof(AppSpawnTlv) + sizeof(AppSpawnMsgBundleInfo) + bundleName.size() + 1;
+        buffer.assign(tlvSize, 0);
+        AppSpawnTlv *tlv = reinterpret_cast<AppSpawnTlv *>(buffer.data());
+        tlv->tlvType = TLV_BUNDLE_INFO;
+        tlv->tlvLen = static_cast<uint16_t>(tlvSize);
+        AppSpawnMsgBundleInfo *bundle =
+            reinterpret_cast<AppSpawnMsgBundleInfo *>(buffer.data() + sizeof(AppSpawnTlv));
+        (void)strcpy_s(bundle->bundleName, bundleName.size() + 1, bundleName.c_str());
+        tlvOffset.assign(TLV_MAX, INVALID_OFFSET);
+        tlvOffset[TLV_BUNDLE_INFO] = 0;
+        node.buffer = buffer.data();
+        node.tlvOffset = tlvOffset.data();
+    }
+};
+}  // namespace
+
+class ReportSubspawnResultTest : public testing::Test {
+public:
+    static void SetUpTestCase() {}
+    static void TearDownTestCase() {}
+    void SetUp()
+    {
+        auto &state = OHOS::HiviewDFX::GetMockHiSysEventState();
+        state.callCount = 0;
+        state.returnValue = 0;
+        state.lastDomain.clear();
+        state.lastEventName.clear();
+        state.lastEventType = 0;
+        state.lastParamStr.clear();
+    }
+    void TearDown() {}
+};
+
+/**
+ * @tc.name: ReportSubspawnResult_001
+ * @tc.desc: Non-subspawn message does not report a SUBSPAWN_CREATE event
+ * @tc.type: FUNC
+ */
+HWTEST_F(ReportSubspawnResultTest, ReportSubspawnResult_001, TestSize.Level0)
+{
+    SubspawnReportFixture fixture(MSG_APP_SPAWN, "com.example.app", true);
+    ReportSubspawnResult(&fixture.node, 0, 1234);
+    EXPECT_EQ(OHOS::HiviewDFX::GetMockHiSysEventState().callCount, 0);
+}
+
+/**
+ * @tc.name: ReportSubspawnResult_002
+ * @tc.desc: Subspawn create with bundle TLV reports result, bundle name and pid
+ * @tc.type: FUNC
+ */
+HWTEST_F(ReportSubspawnResultTest, ReportSubspawnResult_002, TestSize.Level0)
+{
+    SubspawnReportFixture fixture(MSG_SUBSPAWN_CREATE, "com.example.subspawn", true);
+    ReportSubspawnResult(&fixture.node, -1, 4321);
+    auto &state = OHOS::HiviewDFX::GetMockHiSysEventState();
+    EXPECT_EQ(state.callCount, 1);
+    EXPECT_EQ(state.lastDomain, "APPSPAWN");
+    EXPECT_EQ(state.lastEventName, "SPAWN_KEY_EVENT");
+    EXPECT_EQ(state.lastEventType, static_cast<int>(OHOS::HiviewDFX::HiSysEvent::EventType::BEHAVIOR));
+    EXPECT_NE(state.lastParamStr.find("EVENT_NAME SUBSPAWN_CREATE_-1_com.example.subspawn_4321"),
+        std::string::npos);
+}
+
+/**
+ * @tc.name: ReportSubspawnResult_003
+ * @tc.desc: Subspawn create without bundle TLV falls back to "unknown"
+ * @tc.type: FUNC
+ */
+HWTEST_F(ReportSubspawnResultTest, ReportSubspawnResult_003, TestSize.Level0)
+{
+    SubspawnReportFixture fixture(MSG_SUBSPAWN_CREATE);
+    ReportSubspawnResult(&fixture.node, 0, 0);
+    auto &state = OHOS::HiviewDFX::GetMockHiSysEventState();
+    EXPECT_EQ(state.callCount, 1);
+    EXPECT_NE(state.lastParamStr.find("EVENT_NAME SUBSPAWN_CREATE_0_unknown_0"), std::string::npos);
+}
+
+/**
+ * @tc.name: ReportSubspawnResult_004
+ * @tc.desc: Bundle name exceeding event buffer size skips ReportKeyEvent
+ * @tc.type: FUNC
+ */
+HWTEST_F(ReportSubspawnResultTest, ReportSubspawnResult_004, TestSize.Level0)
+{
+    SubspawnReportFixture fixture(MSG_SUBSPAWN_CREATE, std::string(1100, 'a'), true);
+    ReportSubspawnResult(&fixture.node, 0, 1234);
+    EXPECT_EQ(OHOS::HiviewDFX::GetMockHiSysEventState().callCount, 0);
 }
 }  // namespace OHOS
