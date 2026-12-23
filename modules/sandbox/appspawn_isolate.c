@@ -279,7 +279,8 @@ APPSPAWN_STATIC void SetMark(MountInfo *mounts, uint32_t count)
 
 APPSPAWN_STATIC int SpawnSetPathMark(AppSpawnMgr *content, AppSpawningCtx *property)
 {
-    if (IsNWebSpawnMode(content) || GetAppSpawnMsgType(property) == MSG_SPAWN_NATIVE_PROCESS) {
+    if (IsNWebSpawnMode(content) || GetAppSpawnMsgType(property) == MSG_SPAWN_NATIVE_PROCESS ||
+        IsSubSpawnMode(content) ) {
         return APPSPAWN_OK;
     }
     SandboxPathMarkConfig *config = GetSandboxPathMarkConfig(content);
@@ -329,5 +330,4 @@ MODULE_CONSTRUCTOR(void)
     AddPreloadHook(HOOK_PRIO_COMMON, SpawnLoadPathConfig);
     /* Path marking should be done between sandbox and setuid. */
     AddAppSpawnHook(STAGE_CHILD_EXECUTE, HOOK_PRIO_SANDBOX_MARK_PATH, SpawnSetPathMark);
-    AddAppSpawnHook(STAGE_CREATE_SUBSPAWN_EXECUTE, HOOK_PRIO_SANDBOX_MARK_PATH, SpawnSetPathMark);
 }

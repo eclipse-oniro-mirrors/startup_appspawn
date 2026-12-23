@@ -88,10 +88,10 @@ bool GetSubspawnPreloadSystemAppForTest()
     return g_preloadMock.isSystemApp;
 }
 
-#ifdef __MUSL__
 // __wrap_* names are fixed by the linker --wrap contract, so the
 // reserved-identifier and naming checks do not apply to them.
 // NOLINTBEGIN(bugprone-reserved-identifier, readability-identifier-naming)
+#ifdef __MUSL__
 extern "C" int __wrap_dlns_get(const char *name, Dl_namespace *handle)
 {
     g_preloadMock.namespaces.emplace_back(name);
@@ -253,11 +253,11 @@ HWTEST_F(SubspawnPreloadTest, RejectsInvalidGroupBeforeLoading, TestSize.Level0)
 
 HWTEST_F(SubspawnPreloadTest, LoadsMultipleNamespacesAndLibraries, TestSize.Level0)
 {
-    ASSERT_EQ(Preload("[{\"libPath\":[\"/one\"],\"so\":[\"first.so\",\"second.so\"],\"ns\":\"one\"},"
-        "{\"libPath\":[\"/two\"],\"so\":[\"third.so\"],\"ns\":\"two\"}]"), 0);
+    ASSERT_EQ(Preload("[{\"libPath\":[\"/one\"],\"so\":[\"/one/first.so\",\"/one/second.so\"],\"ns\":\"one\"},"
+        "{\"libPath\":[\"/two\"],\"so\":[\"/two/third.so\"],\"ns\":\"two\"}]"), 0);
     EXPECT_EQ(g_preloadMock.modules, std::vector<std::string>({"one", "two"}));
     EXPECT_EQ(g_preloadMock.namespaces, std::vector<std::string>({"moduleNs_one", "moduleNs_two"}));
-    EXPECT_EQ(g_preloadMock.libraries, std::vector<std::string>({"first.so", "second.so", "third.so"}));
+    EXPECT_EQ(g_preloadMock.libraries, std::vector<std::string>({"/one/first.so", "/one/second.so", "/two/third.so"}));
     for (int flags : g_preloadMock.loadFlags) {
         EXPECT_EQ(flags, RTLD_NOW | RTLD_GLOBAL);
     }
@@ -272,17 +272,17 @@ HWTEST_F(SubspawnPreloadTest, SystemAppFlagReachesEveryNamespace, TestSize.Level
 
 HWTEST_F(SubspawnPreloadTest, RejectsDuplicateNamespaceBeforeSecondRegistration, TestSize.Level0)
 {
-    EXPECT_EQ(Preload("[{\"libPath\":[\"/one\"],\"so\":[\"first.so\"],\"ns\":\"same\"},"
-        "{\"libPath\":[\"/two\"],\"so\":[\"second.so\"],\"ns\":\"same\"}]"),
+    EXPECT_EQ(Preload("[{\"libPath\":[\"/one\"],\"so\":[\"/one/first.so\"],\"ns\":\"same\"},"
+        "{\"libPath\":[\"/two\"],\"so\":[\"/two/second.so\"],\"ns\":\"same\"}]"),
         APPSPAWN_SUBSPAWN_PRELOAD_FAILED);
     EXPECT_EQ(g_preloadMock.modules.size(), 1U);
-    EXPECT_EQ(g_preloadMock.libraries, std::vector<std::string>({"first.so"}));
+    EXPECT_EQ(g_preloadMock.libraries, std::vector<std::string>({"/one/first.so"}));
 }
 
 HWTEST_F(SubspawnPreloadTest, StopsWhenNamespaceLookupFails, TestSize.Level0)
 {
     g_preloadMock.namespaceAvailable = false;
-    EXPECT_EQ(Preload("[{\"libPath\":[\"/lib\"],\"so\":[\"first.so\"],\"ns\":\"one\"}]"),
+    EXPECT_EQ(Preload("[{\"libPath\":[\"/lib\"],\"so\":[\"/lib/first.so\"],\"ns\":\"one\"}]"),
         APPSPAWN_SUBSPAWN_PRELOAD_FAILED);
     EXPECT_EQ(g_preloadMock.namespaces.size(), 1U);
     EXPECT_TRUE(g_preloadMock.libraries.empty());
@@ -290,17 +290,62 @@ HWTEST_F(SubspawnPreloadTest, StopsWhenNamespaceLookupFails, TestSize.Level0)
 
 HWTEST_F(SubspawnPreloadTest, StopsAtFirstLibraryFailure, TestSize.Level0)
 {
-    g_preloadMock.failLibrary = "second.so";
-    EXPECT_EQ(Preload("[{\"libPath\":[\"/lib\"],\"so\":[\"first.so\",\"second.so\",\"third.so\"],"
+    g_preloadMock.failLibrary = "/lib/second.so";
+    EXPECT_EQ(Preload("[{\"libPath\":[\"/lib\"],\"so\":[\"/lib/first.so\",\"/lib/second.so\",\"/lib/third.so\"],"
         "\"ns\":\"one\"}]"), APPSPAWN_SUBSPAWN_PRELOAD_FAILED);
-    EXPECT_EQ(g_preloadMock.libraries, std::vector<std::string>({"first.so", "second.so"}));
+    EXPECT_EQ(g_preloadMock.libraries, std::vector<std::string>({"/lib/first.so", "/lib/second.so"}));
 }
 
 HWTEST_F(SubspawnPreloadTest, RejectsInvalidLibraryElement, TestSize.Level0)
 {
-    EXPECT_EQ(Preload("[{\"libPath\":[\"/lib\"],\"so\":[\"first.so\",1,\"third.so\"],\"ns\":\"one\"}]"),
+    EXPECT_EQ(Preload("[{\"libPath\":[\"/lib\"],\"so\":[\"/lib/first.so\",1,\"/lib/third.so\"],\"ns\":\"one\"}]"),
         APPSPAWN_SUBSPAWN_PRELOAD_FAILED);
-    EXPECT_EQ(g_preloadMock.libraries, std::vector<std::string>({"first.so"}));
+    EXPECT_EQ(g_preloadMock.libraries, std::vector<std::string>({"/lib/first.so"}));
+}
+
+/*
+ * @tc.name: RejectsLibraryOutsideAllowedPaths
+ * @tc.desc: Reject libraries whose parent directory differs from the configured paths.
+ * @tc.type: SECU
+ */
+HWTEST_F(SubspawnPreloadTest, RejectsLibraryOutsideAllowedPaths, TestSize.Level0)
+{
+    for (const char *library : {"first.so", "", "/outside/first.so", "/lib-extra/first.so",
+        "/lib/../outside/first.so", "/lib/sub/first.so", "/lib", "/lib/", "/missing.so"}) {
+        SCOPED_TRACE(library);
+        std::string json = "[{\"libPath\":[\"/lib\"],\"so\":[\"" + std::string(library) + "\"],\"ns\":\"one\"}]";
+        EXPECT_EQ(Preload(json.c_str()), APPSPAWN_SUBSPAWN_PRELOAD_FAILED);
+        EXPECT_TRUE(g_preloadMock.libraries.empty());
+    }
+}
+
+/*
+ * @tc.name: RejectsInvalidAllowedPaths
+ * @tc.desc: Reject malformed library directories before namespace registration.
+ * @tc.type: SECU
+ */
+HWTEST_F(SubspawnPreloadTest, RejectsInvalidAllowedPaths, TestSize.Level0)
+{
+    for (const char *paths : {"[null]", "[1]", "[\"\"]",
+        "[\"/lib\",false]"}) {
+        SCOPED_TRACE(paths);
+        std::string json = "[{\"libPath\":" + std::string(paths) +
+            ",\"so\":[\"/lib/first.so\"],\"ns\":\"one\"}]";
+        EXPECT_EQ(Preload(json.c_str()), APPSPAWN_SUBSPAWN_PRELOAD_FAILED);
+        EXPECT_TRUE(g_preloadMock.modules.empty());
+        EXPECT_TRUE(g_preloadMock.libraries.empty());
+    }
+}
+
+/*
+ * @tc.name: LoadsOriginalLibraryFromAnyAllowedPath
+ * @tc.desc: Compare directory strings and pass the original library path to the loader.
+ * @tc.type: SECU
+ */
+HWTEST_F(SubspawnPreloadTest, LoadsOriginalLibraryFromAnyAllowedPath, TestSize.Level0)
+{
+    EXPECT_EQ(Preload("[{\"libPath\":[\"\",\"/one\",\"/lib/\"],\"so\":[\"/lib/link.so\"],\"ns\":\"one\"}]"), 0);
+    EXPECT_EQ(g_preloadMock.libraries, std::vector<std::string>({"/lib/link.so"}));
 }
 
 HWTEST_F(SubspawnPreloadTest, EmptyLibraryListRegistersNamespaceOnly, TestSize.Level0)

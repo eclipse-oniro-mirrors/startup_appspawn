@@ -116,7 +116,7 @@ int __attribute__((weak)) SetUserId(char *userIdStr)
 }
 
 static const uint64_t g_subspawnCapabilityMask = CAP_TO_MASK(CAP_SETUID) |
-    CAP_TO_MASK(CAP_SETGID) | CAP_TO_MASK(CAP_KILL);
+    CAP_TO_MASK(CAP_SETGID);
 void __attribute__((weak)) SetAgentIdFromMsg(const AppSpawningCtx *property)
 {
     APPSPAWN_LOGV("SetAgentIdFromMsg is not implemented (weak stub), agentId is NOT written to kernel");
@@ -295,7 +295,7 @@ static int SetSubspawnAmbientCapabilities(void)
 {
     APPSPAWN_CHECK(prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_CLEAR_ALL, 0, 0, 0) == 0,
         return APPSPAWN_SUBSPAWN_PRESET_FAILED, "Failed to clear subspawn ambient capabilities");
-    const int retained[] = {CAP_SETUID, CAP_SETGID, CAP_KILL};
+    const int retained[] = {CAP_SETUID, CAP_SETGID};
     for (size_t i = 0; i < ARRAY_LENGTH(retained); ++i) {
         APPSPAWN_CHECK(SetAmbientCapability(retained[i]) == 0,
             return APPSPAWN_SUBSPAWN_PRESET_FAILED, "Failed to preserve subspawn exec capabilities");
@@ -677,9 +677,11 @@ APPSPAWN_STATIC int SetAppUidGid(const AppSpawnMgr *content, const AppSpawningCt
         APPSPAWN_CHECK_ONLY_LOGW(ret == 0, "SetUserId(%{public}s) failed", userIdStr);
     }
 
-    // Set appUid to kernel after setresuid.
-    ret = SetAppUid(dacInfo->appUid);
-    APPSPAWN_CHECK_ONLY_LOGW(ret == 0, "SetAppUid(%{public}u) failed", dacInfo->appUid);
+    if (!IsSubSpawnMode(content)) {
+        // Set appUid to kernel after setresuid.
+        ret = SetAppUid(dacInfo->appUid);
+        APPSPAWN_CHECK_ONLY_LOGW(ret == 0, "SetAppUid(%{public}u) failed", dacInfo->appUid);
+    }
 
     /* The setenv operation should be performed after the final SetProcessName. This is because the HiLog module
      * uses the HAP_DEBUGGABLE env as the basis for determining whether the application process name has been set.
@@ -701,7 +703,7 @@ APPSPAWN_STATIC int SetAppAgentId(AppSpawnMgr *content, AppSpawningCtx *property
     if (!IsNoShareFsEnable()) {
         return 0;
     }
-    if(!IsAppSpawnMode(content) && !IsNativeSpawnMode(content) && !IsSubSpawnMode(content)) {
+    if (!IsAppSpawnMode(content) && !IsNativeSpawnMode(content)) {
         return 0;
     }
     SetAgentIdFromMsg(property);

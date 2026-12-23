@@ -33,7 +33,7 @@ namespace {
 constexpr uint64_t DAC_CAP = CAP_TO_MASK(CAP_DAC_OVERRIDE);
 constexpr uint64_t FOWNER_CAP = CAP_TO_MASK(CAP_FOWNER);
 constexpr uint64_t NET_RAW_CAP = CAP_TO_MASK(CAP_NET_RAW);
-constexpr uint64_t SUBSPAWN_CAPS = CAP_TO_MASK(CAP_SETUID) | CAP_TO_MASK(CAP_SETGID) | CAP_TO_MASK(CAP_KILL);
+constexpr uint64_t SUBSPAWN_CAPS = CAP_TO_MASK(CAP_SETUID) | CAP_TO_MASK(CAP_SETGID);
 constexpr char NET_RAW_PERMISSION[] = R"({"permissions":[{"ohos.permission.kernel.NET_RAW":true}]})";
 }
 
@@ -130,7 +130,7 @@ HWTEST_F(AppSpawnCapabilityTest, SubspawnCreateSetsOnlyBootstrapCapabilities, Te
     ASSERT_TRUE(PrepareAppSpawnContext({APP_FLAGS_CUSTOM_SANDBOX, APP_FLAGS_SET_CAPS_FOWNER},
         NET_RAW_PERMISSION, MSG_SUBSPAWN_CREATE));
     ASSERT_EQ(SetAppCapabilities(mgr_, property_), 0);
-    ExpectCapabilities(SUBSPAWN_CAPS, SUBSPAWN_CAPS, 3u);
+    ExpectCapabilities(SUBSPAWN_CAPS, SUBSPAWN_CAPS, 2u);
     EXPECT_EQ(state_.ambientClearCalls, 1u);
 }
 
