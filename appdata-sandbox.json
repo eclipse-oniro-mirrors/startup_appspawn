@@ -1253,7 +1253,6 @@
         }],
         "ohos.permission.ACCESS_MODEL_FILE":[{
             "sandbox-switch": "ON",
-            "gids": [6300],
             "mount-paths": [{
                     "src-path": "/data/service/el1/public/dcas_service/",
                     "sandbox-path": "/data/service/el1/public/dcas_service/",
