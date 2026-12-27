@@ -569,6 +569,10 @@ HWTEST_F(AppSpawnAceTest, PrelinkerMain_InvalidFd_001, TestSize.Level0)
 {
     int ret = PrelinkerMain(-1);
     EXPECT_EQ(ret, -1);
+    ret = PrelinkerMain(-2);
+    EXPECT_EQ(ret, -1);
+    EXPECT_NE(ret, 0);
+    EXPECT_LT(ret, 0);
 }
 
 // ==================== BuildFdInfoMap tests ====================
@@ -722,8 +726,13 @@ HWTEST_F(AppSpawnAceTest, BuildFdInfoMap_ColdRun_001, TestSize.Level0)
  */
 HWTEST_F(AppSpawnAceTest, ClearEnvAndReturnSuccess_NullParam_001, TestSize.Level0)
 {
-    ClearEnvAndReturnSuccess(nullptr, nullptr);
-    // No crash expected
+    AppSpawnContent *content = nullptr;
+    AppSpawnClient *client = nullptr;
+    // null content/client should return early without crash
+    EXPECT_NO_FATAL_FAILURE(ClearEnvAndReturnSuccess(content, client));
+    // call again to confirm behavior is stable
+    EXPECT_NO_FATAL_FAILURE(ClearEnvAndReturnSuccess(content, client));
+    SUCCEED();
 }
 
 }   // namespace OHOS

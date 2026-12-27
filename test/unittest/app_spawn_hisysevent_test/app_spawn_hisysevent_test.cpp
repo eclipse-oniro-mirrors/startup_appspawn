@@ -15,6 +15,7 @@
 
 #include <cerrno>
 #include <sys/wait.h>
+#include <time.h>
 
 #include <gtest/gtest.h>
 #include "securec.h"
@@ -448,7 +449,14 @@ HWTEST_F(AppSpawnHisysEventTest, CheckNeedUpdateReport_InvalidSecs_001, TestSize
  */
 HWTEST_F(AppSpawnHisysEventTest, CheckNeedUpdateReport_Timeout_001, TestSize.Level0)
 {
-    SetParameter(PARAM_APPSPAWN_TIME_MOUNTINFO, "1");
+    // Anchor lastSecs to CLOCK_MONOTONIC: duration is always >= 7200s (2h) > 3600s timeout.
+    // On a device booted for less than 7200s the value is <= 0, and the invalid-secs
+    // branch also returns true, so the result is deterministic on any device state.
+    struct timespec ts = {0};
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    char lastSecs[32] = {0};
+    (void)snprintf_s(lastSecs, sizeof(lastSecs), sizeof(lastSecs) - 1, "%ld", ts.tv_sec - 7200);
+    SetParameter(PARAM_APPSPAWN_TIME_MOUNTINFO, lastSecs);
     bool ret = CheckNeedUpdateReport();
     EXPECT_TRUE(ret);
 }

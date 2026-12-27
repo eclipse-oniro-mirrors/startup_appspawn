@@ -1522,6 +1522,10 @@ HWTEST_F(AppSpawnChildTest, CloneAppSpawn_NullArg_001, TestSize.Level0)
 {
     int ret = CloneAppSpawn(nullptr);
     EXPECT_EQ(ret, -1);
+    ret = CloneAppSpawn(nullptr);
+    EXPECT_EQ(ret, -1);
+    EXPECT_NE(ret, 0);
+    EXPECT_LT(ret, 0);
 }
 
 /**

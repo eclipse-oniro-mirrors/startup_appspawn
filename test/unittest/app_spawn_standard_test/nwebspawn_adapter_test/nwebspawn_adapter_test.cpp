@@ -963,7 +963,10 @@ HWTEST_F(NwebspawnAdapterTest, UpdateAppWebEngineVersion_AtEnd_001, TestSize.Lev
  */
 HWTEST_F(NwebspawnAdapterTest, SetSeccompPolicyForRenderer_NullHandle_001, TestSize.Level0)
 {
-    bool ret = SetSeccompPolicyForRenderer(nullptr);
+    void *nullHandle = nullptr;
+    bool ret = SetSeccompPolicyForRenderer(nullHandle);
+    EXPECT_TRUE(ret);
+    ret = SetSeccompPolicyForRenderer(nullHandle);
     EXPECT_TRUE(ret);
 }
 

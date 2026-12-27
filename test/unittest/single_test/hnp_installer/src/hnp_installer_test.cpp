@@ -153,7 +153,10 @@ HWTEST_F(HnpInstallerSingleTest, HandleSignParameter_NullSignHnp_001, TestSize.L
  */
 HWTEST_F(HnpInstallerSingleTest, HandleSignParameter_NullInstallInfo_001, TestSize.Level0)
 {
-    int ret = HandleSignParameter(nullptr, "test.hnp");
+    HapInstallInfo *installInfo = nullptr;
+    int ret = HandleSignParameter(installInfo, "test.hnp");
+    EXPECT_NE(ret, 0);
+    ret = HandleSignParameter(installInfo, "another.hnp");
     EXPECT_NE(ret, 0);
 }
 
@@ -292,7 +295,11 @@ HWTEST_F(HnpInstallerSingleTest, CheckIsSignHnp_NullHnpFile_001, TestSize.Level0
  */
 HWTEST_F(HnpInstallerSingleTest, CheckIsSignHnp_NullInstallInfo_001, TestSize.Level0)
 {
-    bool ret = CheckIsSignHnp(HNP_DEFAULT_INSTALL_ROOT_PATH "/test/test.hnp", nullptr);
+    HapInstallInfo *installInfo = nullptr;
+    const char *hnpFile = HNP_DEFAULT_INSTALL_ROOT_PATH "/test/test.hnp";
+    bool ret = CheckIsSignHnp(hnpFile, installInfo);
+    EXPECT_FALSE(ret);
+    ret = CheckIsSignHnp(hnpFile, nullptr);
     EXPECT_FALSE(ret);
 }
 

@@ -424,8 +424,13 @@ HWTEST_F(AppSpawnLockBundleTest, EdgeCase_002, TestSize.Level1)
  */
 HWTEST_F(AppSpawnLockBundleTest, DoSharedMount_NullArg_001, TestSize.Level1)
 {
-    int ret = DoSharedMount(nullptr);
+    SharedMountArgs *arg = nullptr;
+    int ret = DoSharedMount(arg);
     EXPECT_EQ(ret, APPSPAWN_ARG_INVALID);
+    ret = DoSharedMount(nullptr);
+    EXPECT_EQ(ret, APPSPAWN_ARG_INVALID);
+    EXPECT_NE(ret, 0);
+    EXPECT_GT(ret, 0);
 }
 
 /**
@@ -477,8 +482,13 @@ HWTEST_F(AppSpawnLockBundleTest, CheckPath_001, TestSize.Level1)
  */
 HWTEST_F(AppSpawnLockBundleTest, UpdateDataGroupDirs_NullContent_001, TestSize.Level1)
 {
-    int ret = UpdateDataGroupDirs(nullptr);
+    AppSpawnMgr *content = nullptr;
+    int ret = UpdateDataGroupDirs(content);
     EXPECT_EQ(ret, APPSPAWN_ARG_INVALID);
+    ret = UpdateDataGroupDirs(nullptr);
+    EXPECT_EQ(ret, APPSPAWN_ARG_INVALID);
+    EXPECT_NE(ret, 0);
+    EXPECT_GT(ret, 0);
 }
 
 /**
@@ -531,8 +541,13 @@ HWTEST_F(AppSpawnLockBundleTest, AddDataGroupItemToQueue_Duplicate_001, TestSize
  */
 HWTEST_F(AppSpawnLockBundleTest, DumpDataGroupCtxQueue_Null_001, TestSize.Level1)
 {
-    DumpDataGroupCtxQueue(nullptr);
-    // No crash
+    ListNode *front = nullptr;
+    // null front should return early without crash
+    EXPECT_NO_FATAL_FAILURE(DumpDataGroupCtxQueue(front));
+    EXPECT_NO_FATAL_FAILURE(DumpDataGroupCtxQueue(nullptr));
+    // call again to confirm behavior is stable
+    EXPECT_NO_FATAL_FAILURE(DumpDataGroupCtxQueue(front));
+    SUCCEED();
 }
 
 /**
@@ -543,8 +558,12 @@ HWTEST_F(AppSpawnLockBundleTest, DumpDataGroupCtxQueue_Populated_001, TestSize.L
 {
     AppSpawnMgr mgr = {};
     OH_ListInit(&mgr.dataGroupCtxQueue);
-    AddDataGroupItemToQueue(&mgr, "/data/test/src", "/mnt/sandbox/test/dest", "uuid-1234");
-    DumpDataGroupCtxQueue(&mgr.dataGroupCtxQueue);
+    int ret = AddDataGroupItemToQueue(&mgr, "/data/test/src", "/mnt/sandbox/test/dest", "uuid-1234");
+    EXPECT_EQ(ret, 0);
+    ListNode *front = &mgr.dataGroupCtxQueue;
+    EXPECT_NE(front->next, front);  // queue holds one node before dump
+    DumpDataGroupCtxQueue(front);
+    EXPECT_NE(front->next, front);  // dump must not consume queue nodes
     OH_ListRemoveAll(&mgr.dataGroupCtxQueue, nullptr);
 }
 

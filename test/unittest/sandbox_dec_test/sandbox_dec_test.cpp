@@ -1469,27 +1469,49 @@ HWTEST_F(SandboxDecTest, SandboxDec_SetDecPolicyInfos_InputClampBoundary_001, Te
  */
 HWTEST_F(SandboxDecTest, SandboxDec_SetDecPolicyInfos_CallocFail_001, TestSize.Level1)
 {
-    // g_decPolicyInfos should be NULL at this point (reset by previous test cleanup)
-    // Set calloc to fail on the first call (index 0)
+    // Ensure g_decPolicyInfos is NULL so that calloc is really invoked below,
+    // otherwise the failure branch would not be exercised at all
+    SetDecPolicy();
+    // Make the first calloc attempt fail internally
     g_mockCallocFailAfter = 0;
 
+    DecPolicyInfo failedInfo = {};
+    failedInfo.tokenId = MOCK_TOKEN_ID;
+    failedInfo.pathNum = 1;
+    failedInfo.path[0].path = strdup("/data/test/calloc_fail");
+    failedInfo.path[0].pathLen = strlen(failedInfo.path[0].path);
+    failedInfo.path[0].mode = 0x1;
+
+    // calloc fails -> SetDecPolicyInfos must early-return without caching any path
+    SetDecPolicyInfos(&failedInfo);
+    EXPECT_GT(g_callocCallCount, 0) << "calloc must be attempted when the global cache is empty";
+    SetDecPolicy();  // cache stays NULL, so nothing is delivered to the kernel
+
+    // Allow calloc again and submit a different policy: only these paths may be delivered.
+    // If the failed submission had leaked a stale path, the delivered count would exceed input.
+    g_mockCallocFailAfter = -1;
     DecPolicyInfo info = {};
     info.tokenId = MOCK_TOKEN_ID;
-    info.pathNum = 1;
-    info.path[0].path = strdup("/data/test/calloc_fail");
-    info.path[0].pathLen = strlen(info.path[0].path);
-    info.path[0].mode = 0x1;
+    info.pathNum = 2;
+    for (uint32_t i = 0; i < info.pathNum; i++) {
+        std::string pathStr = "/data/test/calloc_recover_" + std::to_string(i);
+        info.path[i].path = strdup(pathStr.c_str());
+        info.path[i].pathLen = static_cast<uint32_t>(pathStr.length());
+        info.path[i].mode = 0x1;
+    }
 
-    // Should not crash, calloc fails internally
     SetDecPolicyInfos(&info);
-
-    // g_decPolicyInfos should still be NULL (calloc failed)
-    // SetDecPolicy should do nothing
     g_mockIoctlCallCount = 0;
     SetDecPolicy();
-    EXPECT_EQ(g_mockIoctlCallCount, 0);
+    uint32_t expectedBatches = (info.pathNum + KERNEL_BATCH_SIZE - 1) / KERNEL_BATCH_SIZE;
+    EXPECT_EQ(g_mockIoctlCallCount, static_cast<int>(expectedBatches));
+    EXPECT_EQ(g_ioctlPathNums[0], info.pathNum)
+        << "failed calloc must not leave stale paths: delivered count must equal the recovery input";
 
-    free(info.path[0].path);
+    free(failedInfo.path[0].path);
+    for (uint32_t i = 0; i < info.pathNum; i++) {
+        free(info.path[i].path);
+    }
 }
 
 // ==================== TC: NULL path in SetDecPolicyInfos (explicit coverage) ====================
