@@ -15,7 +15,7 @@
 
 #include <cerrno>
 #include <sys/wait.h>
-#include <time.h>
+#include <ctime>
 
 #include <gtest/gtest.h>
 #include "securec.h"
@@ -211,7 +211,7 @@ HWTEST_F(AppSpawnHisysEventTest, ProcessMgrRemoveApp_NullProcessName_001, TestSi
 
     int status = 9;  // WIFSIGNALED true
 
-    OHOS::system::ProcessMgrRemoveApp(NULL, 4567, 8901, status);
+    OHOS::system::ProcessMgrRemoveApp(nullptr, 4567, 8901, status);
 
     EXPECT_EQ(state.callCount, 1);
 }
