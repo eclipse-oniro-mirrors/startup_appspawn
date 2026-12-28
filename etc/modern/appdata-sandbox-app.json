@@ -209,8 +209,8 @@
             "sandbox-switch": "ON",
             "gids": ["user_data_rw"],
             "mount-paths": [{
-                "src-path": "/storage/cloud/<currentUserId>/files/.thumbs/Photo",
-                "sandbox-path": "/storage/Share/.thumbs/Photo"
+                "src-path": "/storage/cloud/<currentUserId>/files/.thumbs",
+                "sandbox-path": "/storage/Share/.thumbs"
             }]
         }, {
             "name": "ohos.permission.GET_EDM_CONFIG",

@@ -859,8 +859,8 @@
             "sandbox-switch": "ON",
             "gids": [1008],
             "mount-paths": [{
-                    "src-path": "/storage/cloud/<currentUserId>/files/.thumbs/Photo",
-                    "sandbox-path": "/storage/Share/.thumbs/Photo",
+                    "src-path": "/storage/cloud/<currentUserId>/files/.thumbs",
+                    "sandbox-path": "/storage/Share/.thumbs",
                     "sandbox-flags": [ "bind", "rec" ]
                 }
             ]
