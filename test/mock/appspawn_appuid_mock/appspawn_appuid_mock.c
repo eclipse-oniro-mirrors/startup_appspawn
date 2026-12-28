@@ -15,7 +15,6 @@
 
 #undef open
 #undef GetParameter
-#include <errno.h>
 #include <fcntl.h>
 #include <stdbool.h>
 #include <unistd.h>
@@ -34,76 +33,29 @@
 
 /* Private stubs capture production calls; open uses a disposable /dev/null fd. */
 #ifdef WITH_SECCOMP
-/* Isolate AppUid unit tests from seccomp policy loading and record policy selection. */
-static bool g_seccompResult = true;
-static int g_seccompCallCount = 0;
-static const char *g_lastSeccompPolicyName = NULL;
-
+/* Isolate AppUid unit tests from seccomp policy loading. */
 bool SetSeccompPolicyWithName(SeccompFilterType filter, const char *filterName)
 {
     (void)filter;
-    g_seccompCallCount++;
-    g_lastSeccompPolicyName = filterName;
-    return g_seccompResult;
-}
-
-bool IsEnableSeccomp(void)
-{
+    (void)filterName;
     return true;
-}
-
-void AppUidMockSetSeccompResult(bool result)
-{
-    g_seccompResult = result;
-}
-
-int AppUidMockGetSeccompPolicyCallCount(void)
-{
-    return g_seccompCallCount;
-}
-
-const char *AppUidMockGetLastSeccompPolicyName(void)
-{
-    return g_lastSeccompPolicyName;
 }
 #endif
 
 static bool g_hasCurrentUid = false;
 static uid_t g_currentUid = 0;
-static bool g_hasCurrentGid = false;
-static gid_t g_currentGid = 0;
 
 uid_t __real_getuid(void);
-gid_t __real_getgid(void);
 
 uid_t __wrap_getuid(void)
 {
     return g_hasCurrentUid ? g_currentUid : __real_getuid();
 }
 
-gid_t __wrap_getgid(void)
-{
-    return g_hasCurrentGid ? g_currentGid : __real_getgid();
-}
-
 void AppUidMockSetCurrentUid(uint32_t uid)
 {
     g_currentUid = uid;
     g_hasCurrentUid = true;
-}
-
-void AppUidMockSetCurrentGid(uint32_t gid)
-{
-    g_currentGid = gid;
-    g_hasCurrentGid = true;
-}
-
-void AppUidMockClearCurrentIdentity(void)
-{
-    g_hasCurrentUid = false;
-    g_currentUid = 0;
-    g_hasCurrentGid = false;
-    g_currentGid = 0;
 }
 
 static AppUidIoctlCall g_ioctlCalls[APPUID_MOCK_MAX_IOCTL_CALLS];
@@ -126,11 +78,9 @@ static int g_chownRet = 0;
 
 static AppUidSetresuidCall g_setresuidCalls[APPUID_MOCK_MAX_PATH_CALLS];
 static int g_setresuidCallCount = 0;
-static int g_setresuidRet = 0;
 
 static AppUidSetresgidCall g_setresgidCalls[APPUID_MOCK_MAX_PATH_CALLS];
 static int g_setresgidCallCount = 0;
-static int g_setresgidRet = 0;
 
 static int g_mountRet = 0;
 
@@ -233,15 +183,8 @@ void AppUidMockReset(void)
     g_chownRet = 0;
     (void)memset_s(g_setresuidCalls, sizeof(g_setresuidCalls), 0, sizeof(g_setresuidCalls));
     g_setresuidCallCount = 0;
-    g_setresuidRet = 0;
     (void)memset_s(g_setresgidCalls, sizeof(g_setresgidCalls), 0, sizeof(g_setresgidCalls));
     g_setresgidCallCount = 0;
-    g_setresgidRet = 0;
-#ifdef WITH_SECCOMP
-    g_seccompResult = true;
-    g_seccompCallCount = 0;
-    g_lastSeccompPolicyName = NULL;
-#endif
     g_mountRet = 0;
     (void)memset_s(g_mountCalls, sizeof(g_mountCalls), 0, sizeof(g_mountCalls));
     g_mountCallCount = 0;
@@ -270,16 +213,6 @@ void AppUidMockSetChownRet(int ret)
 void AppUidMockSetMountRet(int ret)
 {
     g_mountRet = ret;
-}
-
-void AppUidMockSetSetresgidRet(int ret)
-{
-    g_setresgidRet = ret;
-}
-
-void AppUidMockSetSetresuidRet(int ret)
-{
-    g_setresuidRet = ret;
 }
 
 void AppUidMockSetGetAppUidValue(uint32_t value)
@@ -475,10 +408,6 @@ int AppUidSetresuidStub(uid_t ruid, uid_t euid, uid_t suid)
         g_setresuidCalls[g_setresuidCallCount].suid = suid;
         g_setresuidCallCount++;
     }
-    if (g_setresuidRet != 0) {
-        errno = g_setresuidRet;
-        return -1;
-    }
     return 0;
 }
 
@@ -489,10 +418,6 @@ int AppUidSetresgidStub(gid_t rgid, gid_t egid, gid_t sgid)
         g_setresgidCalls[g_setresgidCallCount].egid = egid;
         g_setresgidCalls[g_setresgidCallCount].sgid = sgid;
         g_setresgidCallCount++;
-    }
-    if (g_setresgidRet != 0) {
-        errno = g_setresgidRet;
-        return -1;
     }
     return 0;
 }

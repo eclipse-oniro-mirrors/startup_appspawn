@@ -172,30 +172,6 @@ AppSpawningCtx *BuildAppUidProperty(const char *processName, uint32_t uid, uint3
 }
 
 /*
- * Build an APP_FLAGS_DAEMON_BIN / MSG_SPAWN_SERVICE_BIN property. The DAC uid
- * keeps a normal app value so IsValidDacInfo passes; ResolvePolicy still
- * selects the daemon-owned fixed-uid policy from the message flags.
- */
-AppSpawningCtx *BuildAppUidDaemonProperty(const char *processName, uint32_t uid, uint32_t appUid)
-{
-    std::vector<uint8_t> buffer(APPUID_TEST_MSG_BUFFER_SIZE);
-    AppSpawnMsg *msg = reinterpret_cast<AppSpawnMsg *>(buffer.data());
-    if (InitAppUidMsg(msg, MSG_SPAWN_SERVICE_BIN, processName) != 0 ||
-        AppendAppUidTlvsAndFinalize(buffer, msg, processName, uid, appUid, nullptr) != 0) {
-        return nullptr;
-    }
-    AppSpawnMsgNode *msgNode = ParseAppUidMsgNode(buffer, msg);
-    if (msgNode == nullptr) {
-        return nullptr;
-    }
-    if (SetAppSpawnMsgFlag(msgNode, TLV_MSG_FLAGS, APP_FLAGS_DAEMON_BIN) != 0) {
-        DeleteAppSpawnMsg(&msgNode);
-        return nullptr;
-    }
-    return CreateAppUidProperty(msgNode, false);
-}
-
-/*
  * Variant adding TLV_CHECK_POINT_INFO (imgPid/checkPointId/imgName) for
  * checkpoint worker/image process tests. imgName is optional (nullptr falls
  * back to the bundle name inside DoCheckpointProcess).
