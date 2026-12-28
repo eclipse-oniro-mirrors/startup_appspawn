@@ -233,9 +233,6 @@ HWTEST_F(AppSpawnKickDogTest, GetProcFile_Linux_001, TestSize.Level0)
     const char *file = GetProcFile(true);
     ASSERT_NE(file, nullptr);
     EXPECT_STREQ(file, LINUX_APPSPAWN_WATCHDOG_FILE);
-    const char *hmFile = GetProcFile(false);
-    ASSERT_NE(hmFile, nullptr);
-    EXPECT_STRNE(file, hmFile);
     EXPECT_STRNE(file, "");
 }
 
@@ -248,9 +245,6 @@ HWTEST_F(AppSpawnKickDogTest, GetProcFile_Hm_001, TestSize.Level0)
     const char *file = GetProcFile(false);
     ASSERT_NE(file, nullptr);
     EXPECT_STREQ(file, HM_APPSPAWN_WATCHDOG_FILE);
-    const char *linuxFile = GetProcFile(true);
-    ASSERT_NE(linuxFile, nullptr);
-    EXPECT_STRNE(file, linuxFile);
     EXPECT_STRNE(file, "");
 }
 
