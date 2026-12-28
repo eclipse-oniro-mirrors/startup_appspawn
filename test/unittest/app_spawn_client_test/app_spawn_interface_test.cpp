@@ -835,8 +835,13 @@ HWTEST_F(AppSpawnInterfaceTest, UpdateSocketTimeout_Valid_001, TestSize.Level0)
  */
 HWTEST_F(AppSpawnInterfaceTest, UpdateSocketTimeout_InvalidFd_001, TestSize.Level0)
 {
-    int ret = UpdateSocketTimeout(5, -1);
+    const uint32_t timeout = 5;
+    const int invalidFd = -1;
+    int ret = UpdateSocketTimeout(timeout, invalidFd);
     EXPECT_NE(ret, 0);
+    ret = UpdateSocketTimeout(timeout, invalidFd);
+    EXPECT_NE(ret, 0);
+    EXPECT_LT(ret, 0);
 }
 
 // ==================== GetSocketName tests ====================
@@ -848,7 +853,12 @@ HWTEST_F(AppSpawnInterfaceTest, UpdateSocketTimeout_InvalidFd_001, TestSize.Leve
 HWTEST_F(AppSpawnInterfaceTest, GetSocketName_CJAppSpawn_001, TestSize.Level0)
 {
     const char *name = GetSocketName(CLIENT_FOR_CJAPPSPAWN);
+    ASSERT_NE(name, nullptr);
     EXPECT_STREQ(name, CJAPPSPAWN_SOCKET_NAME);
+    const char *defaultName = GetSocketName(CLIENT_FOR_APPSPAWN);
+    ASSERT_NE(defaultName, nullptr);
+    EXPECT_STRNE(name, defaultName);
+    EXPECT_STRNE(name, "");
 }
 
 /**

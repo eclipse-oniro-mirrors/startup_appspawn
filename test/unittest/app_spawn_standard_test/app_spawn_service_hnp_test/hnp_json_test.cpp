@@ -850,7 +850,10 @@ HWTEST_F(HnpJsonTest, DoRebuildHnpInfoCfgTest_003, TestSize.Level0)
  */
 HWTEST_F(HnpJsonTest, HnpCurrentVersionGet_NullName_001, TestSize.Level0)
 {
-    char *version = HnpCurrentVersionGet(nullptr, 100);
+    const char *nullName = nullptr;
+    char *version = HnpCurrentVersionGet(nullName, 100);
+    EXPECT_EQ(version, nullptr);
+    version = HnpCurrentVersionGet(nullName, 0);
     EXPECT_EQ(version, nullptr);
 }
 
@@ -915,7 +918,10 @@ HWTEST_F(HnpJsonTest, HnpCurrentVersionGet_NotFound_001, TestSize.Level0)
  */
 HWTEST_F(HnpJsonTest, HnpCurrentVersionUninstallCheck_NullName_001, TestSize.Level0)
 {
-    char *version = HnpCurrentVersionUninstallCheck(nullptr, 100);
+    const char *nullName = nullptr;
+    char *version = HnpCurrentVersionUninstallCheck(nullName, 100);
+    EXPECT_EQ(version, nullptr);
+    version = HnpCurrentVersionUninstallCheck(nullName, 0);
     EXPECT_EQ(version, nullptr);
 }
 
@@ -949,7 +955,11 @@ HWTEST_F(HnpJsonTest, HnpCurrentVersionUninstallCheck_Valid_001, TestSize.Level0
  */
 HWTEST_F(HnpJsonTest, HnpPackageInfoHnpDelete_NoConfig_001, TestSize.Level0)
 {
-    int ret = HnpPackageInfoHnpDelete("com.test.hap", "test_hnp", "1.0", 99999);
+    const char *packageName = "com.test.hap";
+    const char *hnpName = "test_hnp";
+    int ret = HnpPackageInfoHnpDelete(packageName, hnpName, "1.0", 99999);
+    EXPECT_EQ(ret, 0);
+    ret = HnpPackageInfoHnpDelete(packageName, hnpName, "1.0", 99998);
     EXPECT_EQ(ret, 0);
 }
 
@@ -979,7 +989,10 @@ HWTEST_F(HnpJsonTest, HnpPackageInfoHnpDelete_Valid_001, TestSize.Level0)
  */
 HWTEST_F(HnpJsonTest, HnpPackageInfoDelete_NoConfig_001, TestSize.Level0)
 {
-    int ret = HnpPackageInfoDelete("com.test.hap", 99999);
+    const char *packageName = "com.test.hap";
+    int ret = HnpPackageInfoDelete(packageName, 99999);
+    EXPECT_EQ(ret, 0);
+    ret = HnpPackageInfoDelete(packageName, 99998);
     EXPECT_EQ(ret, 0);
 }
 

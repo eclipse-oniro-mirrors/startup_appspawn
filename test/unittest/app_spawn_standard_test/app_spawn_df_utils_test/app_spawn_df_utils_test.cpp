@@ -404,8 +404,14 @@ HWTEST_F(AppSpawnDfUtilsTest, AppSpawndf_GetHandle_InitFail, TestSize.Level0)
  */
 HWTEST_F(AppSpawnDfUtilsTest, AppSpawndf_IsAppEnableGWPASan_NullMsgFlags, TestSize.Level0)
 {
-    bool ret = AppSpawndfIsAppEnableGWPASan("com.test.app", nullptr);
+    const char *processName = "com.test.app";
+    bool ret = AppSpawndfIsAppEnableGWPASan(processName, nullptr);
     EXPECT_FALSE(ret);
+    ret = AppSpawndfIsAppEnableGWPASan(nullptr, nullptr);
+    EXPECT_FALSE(ret);
+    ret = AppSpawndfIsAppEnableGWPASan("", nullptr);
+    EXPECT_FALSE(ret);
+    EXPECT_EQ(ret, false);
 }
 
 /**

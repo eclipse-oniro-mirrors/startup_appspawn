@@ -200,8 +200,13 @@ HWTEST_F(AppSpawnKickDogTest, App_Spawn_AppSpawnKickDog_002, TestSize.Level0)
  */
 HWTEST_F(AppSpawnKickDogTest, OpenAndWriteToProc_NullWriteStr_001, TestSize.Level0)
 {
-    int ret = OpenAndWriteToProc("/tmp/test", nullptr, 0);
+    const char *procName = "/tmp/test";
+    int ret = OpenAndWriteToProc(procName, nullptr, 0);
     EXPECT_EQ(ret, -1);
+    ret = OpenAndWriteToProc(procName, nullptr, 16);  // 16: non-zero len, still invalid
+    EXPECT_EQ(ret, -1);
+    EXPECT_NE(ret, 0);
+    EXPECT_LT(ret, 0);
 }
 
 /**
@@ -210,8 +215,13 @@ HWTEST_F(AppSpawnKickDogTest, OpenAndWriteToProc_NullWriteStr_001, TestSize.Leve
  */
 HWTEST_F(AppSpawnKickDogTest, OpenAndWriteToProc_OpenFail_001, TestSize.Level0)
 {
-    int ret = OpenAndWriteToProc("/tmp/nonexistent_proc_file", "test", 4);
+    const char *nonExistPath = "/tmp/nonexistent_proc_file";
+    int ret = OpenAndWriteToProc(nonExistPath, "test", 4);  // 4: len of "test"
     EXPECT_EQ(ret, -1);
+    ret = OpenAndWriteToProc(nonExistPath, "test", 0);
+    EXPECT_EQ(ret, -1);
+    EXPECT_NE(ret, 0);
+    EXPECT_LT(ret, 0);
 }
 
 /**
@@ -221,7 +231,9 @@ HWTEST_F(AppSpawnKickDogTest, OpenAndWriteToProc_OpenFail_001, TestSize.Level0)
 HWTEST_F(AppSpawnKickDogTest, GetProcFile_Linux_001, TestSize.Level0)
 {
     const char *file = GetProcFile(true);
+    ASSERT_NE(file, nullptr);
     EXPECT_STREQ(file, LINUX_APPSPAWN_WATCHDOG_FILE);
+    EXPECT_STRNE(file, "");
 }
 
 /**
@@ -231,7 +243,9 @@ HWTEST_F(AppSpawnKickDogTest, GetProcFile_Linux_001, TestSize.Level0)
 HWTEST_F(AppSpawnKickDogTest, GetProcFile_Hm_001, TestSize.Level0)
 {
     const char *file = GetProcFile(false);
+    ASSERT_NE(file, nullptr);
     EXPECT_STREQ(file, HM_APPSPAWN_WATCHDOG_FILE);
+    EXPECT_STRNE(file, "");
 }
 
 /**
@@ -304,7 +318,12 @@ HWTEST_F(AppSpawnKickDogTest, SpawnKickDogStart_InvalidMode_001, TestSize.Level0
  */
 HWTEST_F(AppSpawnKickDogTest, SpawnKickDogStart_Null_001, TestSize.Level0)
 {
-    int ret = SpawnKickDogStart(nullptr);
+    AppSpawnMgr *mgr = nullptr;
+    int ret = SpawnKickDogStart(mgr);
     EXPECT_EQ(ret, 0);
+    ret = SpawnKickDogStart(nullptr);
+    EXPECT_EQ(ret, 0);
+    EXPECT_GE(ret, 0);
+    SUCCEED();
 }
 }  // namespace OHOS

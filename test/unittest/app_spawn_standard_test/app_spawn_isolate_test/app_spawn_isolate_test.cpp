@@ -34,6 +34,7 @@ using namespace OHOS;
 
 namespace OHOS {
 static int g_ioctlCallCount = 0;
+static int g_openCallCount = 0;
 
 static AppSpawnMgr *CreateMockAppSpawnMgr(void)
 {
@@ -88,6 +89,7 @@ public:
     void SetUp()
     {
         g_ioctlCallCount = 0;
+        g_openCallCount = 0;
         const TestInfo *info = UnitTest::GetInstance()->current_test_info();
         GTEST_LOG_(INFO) << info->test_suite_name() << "." << info->name() << " start";
         APPSPAWN_LOGI("%{public}s.%{public}s start", info->test_suite_name(), info->name());
@@ -264,8 +266,13 @@ HWTEST_F(AppSpawnIsolateTest, ClearSandboxPathMarkConfig_Populated, TestSize.Lev
  */
 HWTEST_F(AppSpawnIsolateTest, ClearSandboxPathMarkConfig_Null, TestSize.Level0)
 {
-    ClearSandboxPathMarkConfig(nullptr);
-    // No crash
+    SandboxPathMarkConfig *config = nullptr;
+    // null config should return early without crash
+    EXPECT_NO_FATAL_FAILURE(ClearSandboxPathMarkConfig(config));
+    EXPECT_NO_FATAL_FAILURE(ClearSandboxPathMarkConfig(nullptr));
+    // call again to confirm behavior is stable
+    EXPECT_NO_FATAL_FAILURE(ClearSandboxPathMarkConfig(config));
+    SUCCEED();
 }
 
 /**
@@ -288,8 +295,18 @@ HWTEST_F(AppSpawnIsolateTest, ClearSandboxPathMarkConfig_Empty, TestSize.Level0)
  */
 HWTEST_F(AppSpawnIsolateTest, SetMark_NullMounts, TestSize.Level0)
 {
-    SetMark(nullptr, 0);
-    // No crash
+    MountInfo *mounts = nullptr;
+    OpenFunc openFunc = [](const char *pathname, int flags, mode_t mode) -> int {
+        g_openCallCount++;
+        return -1;
+    };
+    UpdateOpenFunc(openFunc);
+
+    // null mounts should return early before any open call
+    SetMark(mounts, 0);
+    EXPECT_EQ(g_openCallCount, 0);
+
+    UpdateOpenFunc(nullptr);
 }
 
 /**
@@ -299,6 +316,7 @@ HWTEST_F(AppSpawnIsolateTest, SetMark_NullMounts, TestSize.Level0)
 HWTEST_F(AppSpawnIsolateTest, SetMark_OpenFail, TestSize.Level0)
 {
     OpenFunc openFunc = [](const char *pathname, int flags, mode_t mode) -> int {
+        g_openCallCount++;
         return -1;  // simulate open failure
     };
     UpdateOpenFunc(openFunc);
@@ -308,7 +326,8 @@ HWTEST_F(AppSpawnIsolateTest, SetMark_OpenFail, TestSize.Level0)
     mounts[0].flags = 1;
 
     SetMark(mounts, 1);
-    // No crash, open failed so no ioctl
+    // open was attempted once and failed, so no ioctl follows
+    EXPECT_EQ(g_openCallCount, 1);
 
     UpdateOpenFunc(nullptr);
 }
