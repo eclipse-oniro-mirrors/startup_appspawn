@@ -135,6 +135,7 @@ void AppSpawnEnvClear(AppSpawnContent *content, AppSpawnClient *client);
 int AppSpawnProcessMsg(AppSpawnContent *content, AppSpawnClient *client, pid_t *childPid);
 void ProcessExit(int code);
 int AppSpawnChild(AppSpawnContent *content, AppSpawnClient *client);
+int AppSpawnRunChildLifecycle(AppSpawnContent *content, AppSpawnClient *client, bool coldRun);
 enum {
     SUBSPAWN_SOCKET_NAME_LENGTH = 108,
 };

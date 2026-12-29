@@ -1678,6 +1678,38 @@ static AppSpawningCtx *CreateSpawnRequest(AppSpawnConnection *connection, AppSpa
     return property;
 }
 
+typedef struct {
+    AppSpawnHookStage stage;
+    uint32_t flags;
+    const char *traceName;
+} SpawnParentStage;
+
+static int ExecuteSpawnParentStage(AppSpawnContent *content, AppSpawningCtx *property,
+    const SpawnParentStage *stage)
+{
+    StartAppspawnTrace(stage->traceName);
+    int ret = AppSpawnHookExecute(stage->stage, stage->flags, content, &property->client);
+    FinishAppspawnTrace();
+    return ret;
+}
+
+static int PrepareSpawnRequest(AppSpawnContent *content, AppSpawningCtx *property, size_t *failedStage)
+{
+    static const SpawnParentStage stages[] = {
+        { STAGE_PARENT_MSG_DECODE, HOOK_STOP_WHEN_ERROR, "STAGE_PARENT_MSG_DECODE" },
+        { STAGE_PARENT_PRE_FORK, HOOK_STOP_WHEN_ERROR, "STAGE_PARENT_PRE_FORK" },
+    };
+    for (size_t i = 0; i < sizeof(stages) / sizeof(stages[0]); i++) {
+        int ret = ExecuteSpawnParentStage(content, property, &stages[i]);
+        if (ret != 0) {
+            *failedStage = i;
+            return ret;
+        }
+    }
+    *failedStage = sizeof(stages) / sizeof(stages[0]);
+    return 0;
+}
+
 static void ProcessSpawnCreateSubspawn(AppSpawnConnection *connection, AppSpawnMsgNode *message)
 {
     AppSpawnMgr *mgr = GetAppSpawnMgr();
@@ -1733,23 +1765,20 @@ static void ProcessSpawnReqMsg(AppSpawnConnection *connection, AppSpawnMsgNode *
     AppSpawningCtx *property = CreateSpawnRequest(connection, message);
     APPSPAWN_CHECK_ONLY_EXPER(property != NULL, return);
 
-    StartAppspawnTrace("STAGE_PARENT_MSG_DECODE");
-    int ret = AppSpawnHookExecute(STAGE_PARENT_MSG_DECODE, HOOK_STOP_WHEN_ERROR,
-        GetAppSpawnContent(), &property->client);
-    FinishAppspawnTrace();
+    size_t failedStage = 0;
+    int ret = PrepareSpawnRequest(GetAppSpawnContent(), property, &failedStage);
     message = property->message;
     if (IsSubSpawnMode(GetAppSpawnMgr())) {
         APPSPAWN_CHECK(ret == 0, AbortSpawnAndCleanup(ret, connection, message, property);
-            return, "Subspawn MSG_DECODE hook failed: %{public}d, aborting spawn", ret);
+            return, "Subspawn request preparation failed: %{public}d, aborting spawn", ret);
     }
     // Check if SPM message rebuild hook failed
-    APPSPAWN_CHECK(ret == 0, SendResponse(connection, &message->msgHeader, ret, 0);
+    if (ret != 0 && failedStage == 0) {
+        SendResponse(connection, &message->msgHeader, ret, 0);
         DeleteAppSpawningCtx(property);
-        return, "MSG_DECODE hook failed: %{public}d, aborting spawn", ret);
-
-    // mount el2 dir
-    // getWrapBundleNameValue
-    ret = AppSpawnHookExecute(STAGE_PARENT_PRE_FORK, HOOK_STOP_WHEN_ERROR, GetAppSpawnContent(), &property->client);
+        APPSPAWN_LOGE("MSG_DECODE hook failed: %{public}d, aborting spawn", ret);
+        return;
+    }
     APPSPAWN_CHECK(ret == 0, AbortSpawnAndCleanup(ret, connection, message, property);
         return, "PRE_FORK hook failed: %{public}d, aborting spawn", ret);
 
@@ -2166,22 +2195,7 @@ static void AppSpawnColdRun(AppSpawnContent *content, int argc, char *const argv
     }
     DumpAppSpawnMsg(property->message);
 
-    int ret = AppSpawnExecuteSpawningHook(content, &property->client);
-    if (ret == 0) {
-        ret = AppSpawnExecutePreReplyHook(content, &property->client);
-        // success
-        NotifyResToParent(content, &property->client, ret);
-
-        (void)AppSpawnExecutePostReplyHook(content, &property->client);
-
-        ret = APPSPAWN_SYSTEM_ERROR;
-        if (content->runChildProcessor != NULL) {
-            ret = content->runChildProcessor(content, &property->client);
-        }
-    } else {
-        NotifyResToParent(content, &property->client, ret);
-    }
-
+    int ret = AppSpawnRunChildLifecycle(content, &property->client, true);
     if (ret != 0) {
         AppSpawnEnvClear(content, &property->client);
     }

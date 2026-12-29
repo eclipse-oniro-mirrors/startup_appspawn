@@ -94,68 +94,145 @@ static int AppSpawnCreateSubspawnChild(AppSpawnContent *content, AppSpawnClient 
 }
 #endif
 
-static int AppSpawnRunChildProcessor(AppSpawnContent *content, AppSpawnClient *client)
-{
-    bool isAppspawn = (content->mode == MODE_FOR_APP_SPAWN || content->mode == MODE_FOR_APP_COLD_RUN);
-    APPSPAWN_CHECK_ONLY_EXPER(isAppspawn,
-        NotifyResToParent(content, client, 0));
+typedef struct {
+    bool coldRun;
+    bool allowColdStart;
+    bool completed;
+    bool isAppspawn;
+    int replyResult;
+} SpawnChildLifecycle;
 
-    StartAppspawnTrace("AppSpawnExecutePostReplyHook");
-    (void)AppSpawnExecutePostReplyHook(content, client);
+typedef int (*SpawnChildStageExecutor)(AppSpawnContent *content, AppSpawnClient *client,
+    SpawnChildLifecycle *lifecycle);
+
+typedef struct {
+    SpawnChildStageExecutor execute;
+} SpawnChildStage;
+
+typedef int (*SpawnChildHookExecutor)(AppSpawnContent *content, AppSpawnClient *client);
+
+static int ExecuteChildHook(AppSpawnContent *content, AppSpawnClient *client,
+    const char *traceName, SpawnChildHookExecutor hook)
+{
+    StartAppspawnTrace(traceName);
+    int ret = hook(content, client);
     FinishAppspawnTrace();
+    return ret;
+}
+
+static int ExecuteClearEnvStage(AppSpawnContent *content, AppSpawnClient *client,
+    SpawnChildLifecycle *lifecycle)
+{
+    if (lifecycle->coldRun) {
+        return 0;
+    }
+    return ExecuteChildHook(content, client, "AppSpawnExecuteClearEnvHook", AppSpawnExecuteClearEnvHook);
+}
+
+static int ExecuteColdStartStage(AppSpawnContent *content, AppSpawnClient *client,
+    SpawnChildLifecycle *lifecycle)
+{
+    if (!lifecycle->allowColdStart || (client->flags & APP_COLD_START) == 0 ||
+        content->coldStartApp == NULL) {
+        return 0;
+    }
+    if (content->coldStartApp(content, client) == 0) {
+        lifecycle->completed = true;
+        return 0;
+    }
+    APPSPAWN_LOGW("AppSpawnChild cold start fail %{public}u", client->id);
+    return 0;
+}
+
+static int ExecuteSpawningStage(AppSpawnContent *content, AppSpawnClient *client,
+    SpawnChildLifecycle *lifecycle)
+{
+    UNUSED(lifecycle);
+    return ExecuteChildHook(content, client, "AppSpawnExecuteSpawningHook", AppSpawnExecuteSpawningHook);
+}
+
+static int ExecutePreReplyStage(AppSpawnContent *content, AppSpawnClient *client,
+    SpawnChildLifecycle *lifecycle)
+{
+    int ret = ExecuteChildHook(content, client, "AppSpawnExecutePreReplyHook", AppSpawnExecutePreReplyHook);
+    if (lifecycle->coldRun && ret != 0) {
+        // Cold-run reports the pre-reply error through its normal result pipe, then
+        // continues with post-reply cleanup and target execution as before.
+        lifecycle->replyResult = ret;
+        return 0;
+    }
+    return ret;
+}
+
+static int ExecuteReplyStage(AppSpawnContent *content, AppSpawnClient *client,
+    SpawnChildLifecycle *lifecycle)
+{
+    if (lifecycle->coldRun) {
+        NotifyResToParent(content, client, lifecycle->replyResult);
+    } else if (!lifecycle->isAppspawn) {
+        NotifyResToParent(content, client, 0);
+    }
+    return 0;
+}
+
+static int ExecutePostReplyAndTargetStage(AppSpawnContent *content, AppSpawnClient *client,
+    SpawnChildLifecycle *lifecycle)
+{
+    (void)ExecuteChildHook(content, client, "AppSpawnExecutePostReplyHook", AppSpawnExecutePostReplyHook);
 
     int ret = 0;
     if (content->runChildProcessor != NULL) {
         ret = content->runChildProcessor(content, client);
     }
     if (ret != 0) {
-        APPSPAWN_CHECK_ONLY_EXPER(!isAppspawn,
+        APPSPAWN_CHECK_ONLY_EXPER(lifecycle->isAppspawn || lifecycle->coldRun,
             NotifyResToParent(content, client, ret));
         AppSpawnEnvClear(content, client);
     }
     return 0;
 }
 
-int AppSpawnChild(AppSpawnContent *content, AppSpawnClient *client)
+static const SpawnChildStage g_spawnChildStages[] = {
+    { ExecuteClearEnvStage },
+    { ExecuteColdStartStage },
+    { ExecuteSpawningStage },
+    { ExecutePreReplyStage },
+    { ExecuteReplyStage },
+    { ExecutePostReplyAndTargetStage },
+};
+
+int AppSpawnRunChildLifecycle(AppSpawnContent *content, AppSpawnClient *client, bool coldRun)
 {
     APPSPAWN_CHECK(content != NULL && client != NULL, return -1, "Invalid arg for appspawn child");
     APPSPAWN_DUMPI("AppSpawnChild id %{public}u flags:0x%{public}x", client->id, client->flags);
 #ifndef OHOS_LITE
-    if (GetAppSpawnMsgType((AppSpawningCtx *)client) == MSG_SUBSPAWN_CREATE) {
+    if (!coldRun && GetAppSpawnMsgType((AppSpawningCtx *)client) == MSG_SUBSPAWN_CREATE) {
         return AppSpawnCreateSubspawnChild(content, client);
     }
 #endif
-    StartAppspawnTrace("AppSpawnExecuteClearEnvHook");
-    int ret = AppSpawnExecuteClearEnvHook(content, client);
-    FinishAppspawnTrace();
-    APPSPAWN_CHECK_ONLY_EXPER(ret == 0,
-        NotifyResToParent(content, client, ret);
-        AppSpawnEnvClear(content, client);
-        return 0);
-
-    if (client->flags & APP_COLD_START) {
-        // cold start fail, to start normal
-        if (content->coldStartApp != NULL && content->coldStartApp(content, client) == 0) {
+    SpawnChildLifecycle lifecycle = {
+        .coldRun = coldRun,
+        .allowColdStart = !coldRun,
+        .completed = false,
+        .isAppspawn = (content->mode == MODE_FOR_APP_SPAWN || content->mode == MODE_FOR_APP_COLD_RUN),
+        .replyResult = 0,
+    };
+    for (size_t i = 0; i < sizeof(g_spawnChildStages) / sizeof(g_spawnChildStages[0]); i++) {
+        int ret = g_spawnChildStages[i].execute(content, client, &lifecycle);
+        if (lifecycle.completed) {
             return 0;
         }
-        APPSPAWN_LOGW("AppSpawnChild cold start fail %{public}u", client->id);
+        APPSPAWN_CHECK_ONLY_EXPER(ret == 0,
+            NotifyResToParent(content, client, ret);
+            AppSpawnEnvClear(content, client);
+            return 0);
     }
-    StartAppspawnTrace("AppSpawnExecuteSpawningHook");
-    ret = AppSpawnExecuteSpawningHook(content, client); // STAGE_CHILD_EXECUTE
-    FinishAppspawnTrace();
-    APPSPAWN_CHECK_ONLY_EXPER(ret == 0,
-        NotifyResToParent(content, client, ret);
-        AppSpawnEnvClear(content, client);
-        return 0);
-    StartAppspawnTrace("AppSpawnExecutePreReplyHook");
-    ret = AppSpawnExecutePreReplyHook(content, client); // STAGE_CHILD_PRE_RELY
-    FinishAppspawnTrace();
-    APPSPAWN_CHECK_ONLY_EXPER(ret == 0,
-        NotifyResToParent(content, client, ret);
-        AppSpawnEnvClear(content, client);
-        return 0);
+    return 0;
+}
 
-    return AppSpawnRunChildProcessor(content, client);
+int AppSpawnChild(AppSpawnContent *content, AppSpawnClient *client)
+{
+    return AppSpawnRunChildLifecycle(content, client, false);
 }
 
 APPSPAWN_STATIC int CloneAppSpawn(void *arg)
@@ -218,6 +295,44 @@ static void AppSpawnForkChildProcess(AppSpawnContent *content, AppSpawnClient *c
     }
 }
 
+typedef int (*SpawnProcessCreator)(AppSpawnContent *content, AppSpawnClient *client, pid_t *pid);
+
+typedef struct {
+    RunMode mode;
+    SpawnProcessCreator create;
+} SpawnProcessStrategy;
+
+#ifndef OHOS_LITE
+static int CreateNwebSpawnProcess(AppSpawnContent *content, AppSpawnClient *client, pid_t *pid)
+{
+    NwebSpawnCloneChildProcess(content, client, pid);
+    return 0;
+}
+#endif
+
+static int CreateForkSpawnProcess(AppSpawnContent *content, AppSpawnClient *client, pid_t *pid)
+{
+    AppSpawnForkChildProcess(content, client, pid);
+    return 0;
+}
+
+static const SpawnProcessStrategy g_spawnProcessStrategies[] = {
+#ifndef OHOS_LITE
+    { MODE_FOR_NWEB_SPAWN, CreateNwebSpawnProcess },
+#endif
+    { MODE_INVALID, CreateForkSpawnProcess },
+};
+
+static SpawnProcessCreator FindSpawnProcessCreator(RunMode mode)
+{
+    for (size_t i = 0; i < sizeof(g_spawnProcessStrategies) / sizeof(g_spawnProcessStrategies[0]); i++) {
+        if (g_spawnProcessStrategies[i].mode == mode || g_spawnProcessStrategies[i].mode == MODE_INVALID) {
+            return g_spawnProcessStrategies[i].create;
+        }
+    }
+    return CreateForkSpawnProcess;
+}
+
 int AppSpawnProcessMsg(AppSpawnContent *content, AppSpawnClient *client, pid_t *childPid)
 {
     APPSPAWN_CHECK(content != NULL, return -1, "Invalid content for appspawn");
@@ -226,15 +341,9 @@ int AppSpawnProcessMsg(AppSpawnContent *content, AppSpawnClient *client, pid_t *
         client->id, content->mode, content->sandboxNsFlags);
 
     pid_t pid = 0;
-#ifndef OHOS_LITE
-    if (content->mode == MODE_FOR_NWEB_SPAWN) {
-        NwebSpawnCloneChildProcess(content, client, &pid);
-    } else {
-#else
-    {
-#endif
-        AppSpawnForkChildProcess(content, client, &pid);
-    }
+    SpawnProcessCreator creator = FindSpawnProcessCreator(content->mode);
+    int createResult = creator(content, client, &pid);
+    APPSPAWN_CHECK(createResult == 0, return createResult, "Failed to create spawn process");
     APPSPAWN_CHECK(pid >= 0,
 #ifdef APPSPAWN_HISYSEVENT
         ReportKeyEvent(FORK_FAIL);
