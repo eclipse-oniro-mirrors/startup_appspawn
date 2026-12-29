@@ -1250,6 +1250,16 @@
                     "check-action-status": "false"
                 }
             ]
+        }],
+        "ohos.permission.ACCESS_MODEL_FILE":[{
+            "sandbox-switch": "ON",
+            "mount-paths": [{
+                    "src-path": "/data/service/el1/public/dcas_service/",
+                    "sandbox-path": "/data/service/el1/public/dcas_service/",
+                    "sandbox-flags": [ "bind", "rec" ],
+                    "check-action-status": "true"
+                }
+            ]
         }]
     }],
     "debug": [{
