@@ -46,6 +46,7 @@ if (!defined(ohos_lite)) {
       "${appspawn_path}/standard/appspawn_fd_manager.c",
       "${appspawn_path}/standard/appspawn_msgmgr.c",
     ]
+    sources += [ "${appspawn_path}/standard/spawn_policy.c" ]
 
     defines = [
       "APPSPAWN_TEST",

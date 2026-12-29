@@ -67,6 +67,7 @@ if (!defined(ohos_lite)) {
       "${appspawn_path}/standard/appspawn_service.c",
       "${appspawn_path}/standard/subspawn_manager.c",
     ]
+    sources += [ "${appspawn_path}/standard/spawn_policy.c" ]
 
     # Test specific sources
     sources += [

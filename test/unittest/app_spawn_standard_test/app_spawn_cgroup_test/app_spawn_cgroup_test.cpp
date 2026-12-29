@@ -387,4 +387,103 @@ HWTEST_F(AppSpawnCGroupTest, App_Spawn_CGroup_011, TestSize.Level0)
     DeleteAppSpawnMgr(mgr);
     ASSERT_EQ(ret, -1);
 }
+
+// App_Spawn_CGroup_012 的记录文件检视 helper（纯扫描/读取, 断言留在用例体内）
+static int CGroupFileHasPid(const char *path, pid_t pid)
+{
+    FILE *file = fopen(path, "r");
+    if (file == nullptr) {
+        APPSPAWN_LOGE("Open file fail %{public}s errno: %{public}d", path, errno);
+        return -1;
+    }
+    pid_t cur = 0;
+    int found = 0;
+    while (fscanf_s(file, "%d\n", &cur) == 1 && cur > 0) {
+        if (cur == pid) {
+            found = 1;
+            break;
+        }
+    }
+    (void)fclose(file);
+    return found;
+}
+
+// 读取 fork_denied 文件首字节: 返回读取字节数（0=空文件）, firstByte 带回首字节;
+// 打开失败返回 -1
+static int ReadForkDeniedFirstByte(const char *path, char &firstByte)
+{
+    FILE *file = fopen(path, "r");
+    if (file == nullptr) {
+        APPSPAWN_LOGE("Open file fail %{public}s errno: %{public}d", path, errno);
+        return -1;
+    }
+    char buf[2] = {0};
+    int n = static_cast<int>(fread(buf, 1, 1, file));
+    (void)fclose(file);
+    firstByte = buf[0];
+    return n;
+}
+
+// agentbin 存活记录参与 cgroup 记账（同普通 app）, daemonbin 记录被跳过（SDD daemon 跳过点应用级语义）:
+// ADD 侧: daemonbin 直接跳过不写 pid; agentbin 追加写入自身 pid。
+// DIED 侧: daemonbin 跳过移除路径; agentbin 走完整 RemoveApp（SetForkDenied 写 "1" 到 fork_denied）。
+// 对照组两条记录同名同 pid 同 appUid, 命中同一 cgroup 目录; fork_denied 预置为空文件
+// （真实环境为 cgroupfs 伪文件, SetForkDeniedByPath 以 O_RDWR 打开不创建）。
+HWTEST_F(AppSpawnCGroupTest, App_Spawn_CGroup_012, TestSize.Level0)
+{
+    int ret = -1;
+    AppSpawnedProcess *appInfo = nullptr;    // agentbin 存活记录（isDaemonBin = false）
+    AppSpawnedProcess *daemonInfo = nullptr; // daemonbin 对照记录（isDaemonBin = true）
+    AppSpawnContent *content = nullptr;
+    const char name[] = "agentbin-test-012";
+    do {
+        char path[PATH_MAX] = {};
+        char denyPath[PATH_MAX] = {};
+        appInfo = CreateTestAppInfo(name);
+        APPSPAWN_CHECK(appInfo != nullptr, break, "Failed to create appInfo");
+        daemonInfo = CreateTestAppInfo(name);
+        APPSPAWN_CHECK(daemonInfo != nullptr, break, "Failed to create daemonInfo");
+        daemonInfo->isDaemonBin = true;  // 同名同 pid 同 appUid, 仅 isDaemonBin 不同
+
+        ret = GetTestCGroupFilePath(appInfo, "cgroup.procs", path, true);
+        APPSPAWN_CHECK_ONLY_EXPER(ret == 0, break);
+        ret = GetTestCGroupFilePath(appInfo, "pids.fork_denied", denyPath, true);
+        APPSPAWN_CHECK_ONLY_EXPER(ret == 0, break);
+        content = AppSpawnCreateContent(APPSPAWN_SOCKET_NAME, path, sizeof(path), MODE_FOR_APP_SPAWN);
+        APPSPAWN_CHECK_ONLY_EXPER(content != nullptr, break);
+
+        // daemonbin ADD: 跳过记账, cgroup.procs 应保持无 pid
+        ProcessMgrHookExecute(STAGE_SERVER_APP_ADD, content, daemonInfo);
+        int found = CGroupFileHasPid(path, daemonInfo->pid);
+        APPSPAWN_CHECK_ONLY_EXPER(found >= 0, break);
+        EXPECT_EQ(found, 0);  // daemonbin 记录未写入 pid
+
+        // agentbin ADD: 参与记账, cgroup.procs 应追加自身 pid
+        ProcessMgrHookExecute(STAGE_SERVER_APP_ADD, content, appInfo);
+        found = CGroupFileHasPid(path, appInfo->pid);
+        APPSPAWN_CHECK_ONLY_EXPER(found >= 0, break);
+        EXPECT_EQ(found, 1);  // agentbin 记录写入了 pid
+
+        // daemonbin DIED: 跳过移除路径, fork_denied 应保持为空
+        ProcessMgrHookExecute(STAGE_SERVER_APP_DIED, content, daemonInfo);
+        char firstByte = 0;
+        int n = ReadForkDeniedFirstByte(denyPath, firstByte);
+        APPSPAWN_CHECK_ONLY_EXPER(n >= 0, break);
+        EXPECT_EQ(n, 0);  // daemonbin 记录未触发 SetForkDenied
+
+        // agentbin DIED: 走完整移除路径, SetForkDenied 应写入 "1"
+        ProcessMgrHookExecute(STAGE_SERVER_APP_DIED, content, appInfo);
+        n = ReadForkDeniedFirstByte(denyPath, firstByte);
+        APPSPAWN_CHECK_ONLY_EXPER(n >= 0, break);
+        EXPECT_EQ(n, 1);
+        EXPECT_EQ(firstByte, '1');  // agentbin 记录触发 SetForkDenied
+        ret = 0;
+    } while (0);
+    free(appInfo);
+    free(daemonInfo);
+    AppSpawnDestroyContent(content);
+    LE_StopLoop(LE_GetDefaultLoop());
+    LE_CloseLoop(LE_GetDefaultLoop());
+    ASSERT_EQ(ret, 0);
+}
 }  // namespace OHOS

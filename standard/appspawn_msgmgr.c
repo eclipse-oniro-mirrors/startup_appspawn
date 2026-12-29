@@ -25,7 +25,9 @@
 #include "appspawn_manager.h"
 #include "appspawn_msg.h"
 #include "appspawn_utils.h"
+#include "parameter.h"
 #include "securec.h"
+#include "spawn_policy.h"
 
 void *GetAppSpawnMsgInfo(const AppSpawnMsgNode *message, int type)
 {
@@ -212,29 +214,71 @@ static bool IsDaemonBinPathPrefixAllowed(const char *binPath, uint32_t len)
         binPath[rootLen + abiLen] == '/';
 }
 
-APPSPAWN_STATIC int CheckDaemonSpawnMsg(const AppSpawnMsgNode *message)
+// G-2 (design-docs proposal 20261214503781): a service-bin kind whose policy
+// tier enables SpawnPolicy.unlockCheck may only be spawned after the owning
+// user has finished unlocking. The gate reuses the
+// startup.appspawn.lockstatus_<userId> parameter written by the
+// storage_manager unlock event chain (ProcessAppSpawnLockStatusMsg), the
+// same source the sandbox shared-mount path consults. The parameter is
+// absent or "1" while the user is locked and turns "0" on unlock completion.
+#define AGENT_LOCK_STATUS_PARAM_PREFIX "startup.appspawn.lockstatus_"
+// fixed-size buffer, aligned with the writer side (LOCK_STATUS_PARAM_SIZE,
+// appspawn_service.c) and the sandbox shared-mount reader; prefix + decimal
+// user id always fits with headroom
+#define AGENT_LOCK_STATUS_PARAM_SIZE 64
+#define AGENT_LOCK_STATUS_VALUE_LEN 16
+
+static bool IsUserUnlocked(uint32_t appUid)
+{
+    uint32_t userId = appUid / UID_BASE;
+    // Account 0 has no credential-encrypted storage, so it is treated as
+    // always unlocked, matching the sandbox shared-mount gate.
+    APPSPAWN_ONLY_EXPER(userId == 0, return true);
+    char lockStatusParam[AGENT_LOCK_STATUS_PARAM_SIZE] = {0};
+    int ret = snprintf_s(lockStatusParam, sizeof(lockStatusParam), sizeof(lockStatusParam) - 1,
+        "%s%u", AGENT_LOCK_STATUS_PARAM_PREFIX, userId);
+    APPSPAWN_CHECK(ret > 0, return false, "unlock check: build param failed, user %{public}u", userId);
+    char userLockStatus[AGENT_LOCK_STATUS_VALUE_LEN] = {0};
+    ret = GetParameter(lockStatusParam, "1", userLockStatus, sizeof(userLockStatus));
+    APPSPAWN_CHECK(ret > 0 && strcmp(userLockStatus, "0") == 0, return false,
+        "unlock check: user %{public}u not unlocked, status %{public}s", userId, userLockStatus);
+    return true;
+}
+
+APPSPAWN_STATIC int CheckServiceBinSpawnMsg(const AppSpawnMsgNode *message)
 {
     AppSpawnContent *content = GetAppSpawnContent();
     if (content != NULL && !IsAppSpawnMode((AppSpawnMgr *)content)) {
-        APPSPAWN_LOGE("daemon spawn request rejected: not appspawn mode");
+        APPSPAWN_LOGE("service bin request rejected: not appspawn mode");
         return APPSPAWN_MSG_INVALID;
     }
 
     APPSPAWN_CHECK(IsNoShareFsEnable(), return APPSPAWN_MSG_INVALID, "Current platform not support daemon");
 
+    // kind flags are mutually exclusive: exactly one of daemon/agent/native
+    bool isDaemon = IsDaemonBinMsg(message);
+    bool isAgent = IsAgentBinMsg(message);
+    bool isNative = IsNativeBinMsg(message);
+    APPSPAWN_CHECK(isDaemon + isAgent + isNative == 1, return APPSPAWN_MSG_INVALID,
+        "service bin request rejected: kind flags must be exactly one of daemon/agent/native");
+
     AppSpawnMsgDacInfo *dacInfo = (AppSpawnMsgDacInfo *)GetAppSpawnMsgInfo(message, TLV_DAC_INFO);
     APPSPAWN_CHECK(dacInfo != NULL, return APPSPAWN_MSG_INVALID,
-        "daemon spawn request rejected: no dac info in msg");
+        "service bin request rejected: no dac info in msg");
     APPSPAWN_CHECK(dacInfo->gidCount > 0 && dacInfo->gidCount <= APP_MAX_GIDS, return APPSPAWN_MSG_INVALID,
-        "daemon spawn request rejected: invalid gid table, gidCount %{public}u", dacInfo->gidCount);
+        "service bin request rejected: invalid gid table, gidCount %{public}u", dacInfo->gidCount);
+
+    APPSPAWN_CHECK(!CheckEnableUnlock(message) || IsUserUnlocked(dacInfo->appUid),
+        return APPSPAWN_MSG_INVALID,
+        "service bin request rejected: user not unlocked, appUid %{public}u", dacInfo->appUid);
 
     uint32_t len = 0;
     const char *binPath = (const char *)GetAppSpawnMsgExtInfo(
         message, MSG_EXT_NAME_DAEMON_BIN_PATH, &len);
     APPSPAWN_CHECK(binPath != NULL && len > 0 && binPath[0] == '/', return APPSPAWN_MSG_INVALID,
-        "daemon spawn request rejected: daemon_bin_path is not an absolute path");
+        "service bin request rejected: daemon_bin_path is not an absolute path");
     APPSPAWN_CHECK(IsDaemonBinPathPrefixAllowed(binPath, len), return APPSPAWN_MSG_INVALID,
-        "daemon spawn request rejected: daemon_bin_path outside allowlist, len=%{public}u", len);
+        "service bin request rejected: daemon_bin_path outside allowlist, len=%{public}u", len);
     return 0;
 }
 
@@ -275,8 +319,8 @@ int CheckAppSpawnMsg(const AppSpawnMsgNode *message)
             "Weak sandbox application cannot use subspawn");
     }
 
-    if (IsDaemonBinMsg(message)) {
-        return CheckDaemonSpawnMsg(message);
+    if (IsServiceBinKindMsg(message)) {
+        return CheckServiceBinSpawnMsg(message);
     }
     return 0;
 }

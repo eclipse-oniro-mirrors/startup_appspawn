@@ -380,16 +380,56 @@ APPSPAWN_INLINE int CheckAppMsgFlagsSet(const AppSpawningCtx *property, uint32_t
     return CheckAppSpawnMsgFlag(property->message, TLV_MSG_FLAGS, index);
 }
 
+APPSPAWN_INLINE bool IsServiceBinKindMsg(const AppSpawnMsgNode *message)
+{
+    APPSPAWN_CHECK(message != NULL, return false, "Invalid message for service bin check");
+    return message->msgHeader.msgType == MSG_SPAWN_SERVICE_BIN;
+}
+
+APPSPAWN_INLINE bool IsAgentBinMsg(const AppSpawnMsgNode *message)
+{
+    APPSPAWN_CHECK(message != NULL, return false, "Invalid message for agent bin check");
+    return IsServiceBinKindMsg(message) &&
+        (CheckAppSpawnMsgFlag(message, TLV_MSG_FLAGS, APP_FLAGS_AGENT_BIN) != 0);
+}
+
+APPSPAWN_INLINE bool IsNativeBinMsg(const AppSpawnMsgNode *message)
+{
+    APPSPAWN_CHECK(message != NULL, return false, "Invalid message for native bin check");
+    return IsServiceBinKindMsg(message) &&
+        (CheckAppSpawnMsgFlag(message, TLV_MSG_FLAGS, APP_FLAGS_NATIVE_BIN) != 0);
+}
+
 APPSPAWN_INLINE bool IsDaemonBinMsg(const AppSpawnMsgNode *message)
 {
     APPSPAWN_CHECK(message != NULL, return false, "Invalid message for daemon bin check");
-    bool isServicesBin = (message->msgHeader.msgType == MSG_SPAWN_SERVICE_BIN);
-    bool hasDaemonFlag = (CheckAppSpawnMsgFlag(message, TLV_MSG_FLAGS, APP_FLAGS_DAEMON_BIN) != 0);
-    if (isServicesBin && !hasDaemonFlag) {
-        APPSPAWN_LOGE("daemon bin request missing flag %{public}s for %{public}s",
-            "APP_FLAGS_DAEMON_BIN", message->msgHeader.processName);
+    // malformed service-bin requests (no kind flag at all) are rejected once
+    // per message by CheckServiceBinSpawnMsg in the validation layer; keep
+    // this hot-path predicate pure — it runs in every ResolvePolicy dispatch.
+    return (message->msgHeader.msgType == MSG_SPAWN_SERVICE_BIN) &&
+        (CheckAppSpawnMsgFlag(message, TLV_MSG_FLAGS, APP_FLAGS_DAEMON_BIN) != 0);
+}
+
+
+typedef enum {
+    SERVICE_BIN_KIND_NONE = 0,   // for others
+    SERVICE_BIN_KIND_DAEMON,     // MSG_SPAWN_SERVICE_BIN + APP_FLAGS_DAEMON_BIN
+    SERVICE_BIN_KIND_AGENT,      // MSG_SPAWN_SERVICE_BIN + APP_FLAGS_AGENT_BIN
+    SERVICE_BIN_KIND_NATIVE,    // MSG_SPAWN_SERVICE_BIN + APP_FLAGS_NATIVE_BIN
+} ServiceBinKind;
+
+APPSPAWN_INLINE ServiceBinKind GetServiceBinKind(const AppSpawnMsgNode *message)
+{
+    if (IsDaemonBinMsg(message)) {
+        return SERVICE_BIN_KIND_DAEMON;
     }
-    return isServicesBin && hasDaemonFlag;
+    if (IsAgentBinMsg(message)) {
+        return SERVICE_BIN_KIND_AGENT;
+    }
+    if (IsNativeBinMsg(message)) {
+        return SERVICE_BIN_KIND_NATIVE;
+    }
+    return SERVICE_BIN_KIND_NONE;
 }
 
 APPSPAWN_INLINE bool IsDaemonBinProperty(const AppSpawningCtx *property)

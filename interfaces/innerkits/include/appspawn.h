@@ -257,7 +257,11 @@ typedef enum {
     APP_FLAGS_HMDFS_FULL_MOUNT,
     APP_FLAGS_AGENT,  // Identify the agent process request, agentid write to kernel
     APP_FLAGS_SHAREUID_ENABLED, // isShareUid
-    APP_FLAGS_DAEMON_BIN,
+    APP_FLAGS_DAEMON_BIN,   // daemon-owned bin: appspawn identity, sudo domain
+    APP_FLAGS_AGENT_BIN = 51,   // App-identity service bin: uid/gid/caps from TLV, exec target
+                                // via daemon_bin_path (same bundle-libs allowlist as daemon)
+    APP_FLAGS_NATIVE_BIN = 52,  // Native service bin: behavior identical to agentbin for now,
+                                // dedicated flag so callers can diverge without protocol churn
     MAX_FLAGS_INDEX = 63,
 } AppFlagsIndex;
 

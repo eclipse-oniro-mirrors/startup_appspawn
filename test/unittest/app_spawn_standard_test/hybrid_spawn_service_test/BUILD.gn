@@ -73,6 +73,7 @@ if (!defined(ohos_lite)) {
       "${appspawn_path}/test/mock/wrapper/src/lib_wrapper.c",
       "${appspawn_path}/test/mock/app_system_stub.c",
     ]
+    sources += [ "${appspawn_path}/standard/spawn_policy.c" ]
     sources += appspawn_sandbox_src
 
     sources += [

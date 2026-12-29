@@ -274,4 +274,5 @@ private:
     TaskHandle serverHandle_ = 0;
 };
 }  // namespace OHOS
+
 #endif  // APPSPAWN_TEST_HELPER_H

@@ -287,6 +287,94 @@ HWTEST_F(AppSpawnRaceGuardTest, RaceGuardParentDaemonSkip01, TestSize.Level0)
     ASSERT_EQ(ret, 0);
 }
 
+static const uint32_t TEST_DAC_ID = 20010029;   // 合法的测试 app uid/gid 占位值（同 daemon 用例）
+static const uint32_t TEST_BUNDLE_INDEX = 100;  // SetBundleInfo 的 bundleIndex 占位（同 daemon 用例）
+
+// RaceGuardParentAgentBinDecide01 的 agentbin 报文构造: 最小 TLV 集（同
+// DaemonSkip01 构造, 仅标志不同; 公共 API 处理跨 flags 分块）。纯构造无断言,
+// 断言留在用例体内; 成功返回 reqHandle, 失败返回 0（内部已清理半成品）。
+static AppSpawnReqMsgHandle BuildAgentBinReqMsg(void)
+{
+    AppSpawnReqMsgHandle reqHandle = 0;
+    int ret = AppSpawnReqMsgCreate(MSG_SPAWN_SERVICE_BIN, TEST_BUNDLE_NAME, &reqHandle);
+    APPSPAWN_CHECK(ret == 0, return 0, "Failed to create agentbin req");
+    APPSPAWN_CHECK_ONLY_EXPER(AppSpawnReqMsgSetBundleInfo(reqHandle, TEST_BUNDLE_INDEX,
+        TEST_BUNDLE_NAME) == 0, ret = -1);
+    APPSPAWN_CHECK_ONLY_EXPER(AppSpawnReqMsgSetAppAccessToken(reqHandle, 0x20003039) == 0, ret = -1);
+    APPSPAWN_CHECK_ONLY_EXPER(AppSpawnReqMsgSetAppDomainInfo(reqHandle, 1, "system_core") == 0, ret = -1);
+    AppDacInfo dacInfo = {};
+    dacInfo.uid = TEST_DAC_ID;  // 合法 app uid 占位（>= MIN_VALID_APP_UID）
+    dacInfo.gid = TEST_DAC_ID;
+    dacInfo.gidCount = 1;
+    dacInfo.gidTable[0] = TEST_DAC_ID;
+    APPSPAWN_CHECK_ONLY_EXPER(AppSpawnReqMsgSetAppDacInfo(reqHandle, &dacInfo) == 0, ret = -1);
+    APPSPAWN_CHECK_ONLY_EXPER(AppSpawnReqMsgSetAppFlag(reqHandle, APP_FLAGS_AGENT_BIN) == 0, ret = -1);
+    if (ret != 0) {
+        APPSPAWN_LOGW("Failed to fill agentbin msg tlvs");
+        AppSpawnReqMsgFree(reqHandle);
+        return 0;  // 构造失败由调用方自适应跳过
+    }
+    return reqHandle;
+}
+
+/**
+ * @brief agentbin 孵化（MSG_SPAWN_SERVICE_BIN + APP_FLAGS_AGENT_BIN）不被 daemon 排除分支拦截,
+ *        与普通 app 走同款 raceguard 冷启动决策（SDD daemon 跳过点的应用级语义:
+ *        IsDaemonBinMsg 仅匹配 APP_FLAGS_DAEMON_BIN, agentbin 消息参与注入;
+ *        消息级 IsDaemonBinMsg 断言见 app_spawn_daemon_spawn_test）。
+ *        构造: 同 RaceGuardParentDaemonSkip01 的 SERVICE_BIN 最小 TLV 集, 仅换 agentbin 标志;
+ *        断言: 同 RaceGuardParentDecide01 的正向决策（两个标志置位 + coldRunPath）。
+ *        前置条件: wrap 可配置 + so/入口可用; 不满足则跳过等待设备验证。
+ */
+HWTEST_F(AppSpawnRaceGuardTest, RaceGuardParentAgentBinDecide01, TestSize.Level0)
+{
+    int ret = -1;
+    AppSpawnMgr *mgr = nullptr;
+    AppSpawnClientHandle clientHandle = nullptr;
+    AppSpawningCtx *property = nullptr;
+    do {
+        mgr = CreateAppSpawnMgr(MODE_FOR_APP_SPAWN);
+        ASSERT_NE(mgr, nullptr);
+
+        ret = AppSpawnClientInit(APPSPAWN_SERVER_NAME, &clientHandle);
+        APPSPAWN_CHECK(ret == 0, break, "Failed to create client %{public}s", APPSPAWN_SERVER_NAME);
+
+        RaceGuardTestHelper helper;
+        AppSpawnReqMsgHandle reqHandle = BuildAgentBinReqMsg();
+        if (reqHandle == 0) {
+            ret = 0;  // 构造失败不判失败, 保持用例环境自适应
+            break;
+        }
+
+        property = helper.RaceGuardTestGetAppProperty(clientHandle, reqHandle);
+        APPSPAWN_CHECK(property != nullptr, ret = -1; break, "Failed to get app property");
+
+        SetRaceGuardWrapParam(TEST_BUNDLE_NAME);
+        if (!IsRaceGuardWrapOk() || !IsRaceGuardSoPresent() || !IsRaceGuardEntryReady()) {
+            GTEST_LOG_(INFO) << "wrap/so/entry not ready, skip agentbin-decide test (device verify pending)";
+            ret = 0;
+            break;
+        }
+
+        // agentbin 语义锚点: 消息不命中 daemon 排除分支（daemon 判定与 NoShareFs 无关）
+        EXPECT_FALSE(IsDaemonBinMsg(property->message));
+        ret = SetRaceGuardSpawningFlag(mgr, property);
+        EXPECT_EQ(ret, 0);
+        // 与普通 app 同款正向决策: 置位两个标志 + coldRunPath 指向 raceguard 冷启动入口
+        EXPECT_NE((property->client.flags & APP_COLD_START), 0);
+        EXPECT_NE((property->client.flags & APP_RACEGUARD_DETECTOR), 0);
+        ASSERT_NE(property->forkCtx.coldRunPath, nullptr);
+        EXPECT_STREQ(property->forkCtx.coldRunPath, TEST_RACEGUARD_COLD_RUN_PATH);
+        ret = 0;
+    } while (0);
+    ClearRaceGuardWrapParam(TEST_BUNDLE_NAME);
+    FreeColdRunPath(property);
+    DeleteAppSpawningCtx(property);
+    AppSpawnClientDestroy(clientHandle);
+    DeleteAppSpawnMgr(mgr);
+    ASSERT_EQ(ret, 0);
+}
+
 /**
  * @brief wrap 参数未设置 → CheckSupportRaceGuardColdStart 返回 -1 → 不判定冷启动
  *        覆盖: CheckSupportRaceGuardColdStart != 0 → return 0

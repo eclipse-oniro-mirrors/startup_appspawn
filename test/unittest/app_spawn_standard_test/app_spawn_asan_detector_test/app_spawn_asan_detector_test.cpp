@@ -755,4 +755,114 @@ HWTEST_F(AppSpawnAsanDetectorTest, SubspawnAsanHooks_001, TestSize.Level1)
         EXPECT_EQ(getenv("LD_PRELOAD"), nullptr);
     }
 }
+
+static const uint32_t TEST_DAC_ID = 20010029;   // 合法的测试 app uid/gid 占位值（同 daemon 用例）
+static const uint32_t TEST_BUNDLE_INDEX = 100;  // SetBundleInfo 的 bundleIndex 占位（同 daemon 用例）
+
+// AgentBinAsanHooks_001 的 agentbin 报文构造: 最小 TLV 集（同 daemon 用例构造,
+// 仅标志不同）+ sanitizer 家族标志齐上, 证明 policy 门优先于任何 flag 处理
+// （asan/hwasan/tsan/ubsan/gwpasan 全部不注入）。纯构造无断言, 断言留在用例
+// 体内; 成功返回 reqHandle, 失败返回 0（内部已清理半成品）。
+static AppSpawnReqMsgHandle BuildAgentBinSanitizerReqMsg(const char *bundleName)
+{
+    AppSpawnReqMsgHandle reqHandle = 0;
+    int ret = AppSpawnReqMsgCreate(MSG_SPAWN_SERVICE_BIN, bundleName, &reqHandle);
+    APPSPAWN_CHECK(ret == 0, return 0, "Failed to create agentbin req");
+    APPSPAWN_CHECK_ONLY_EXPER(AppSpawnReqMsgSetBundleInfo(reqHandle, TEST_BUNDLE_INDEX, bundleName) == 0, ret = -1);
+    APPSPAWN_CHECK_ONLY_EXPER(AppSpawnReqMsgSetAppAccessToken(reqHandle, 0x20003039) == 0, ret = -1);
+    APPSPAWN_CHECK_ONLY_EXPER(AppSpawnReqMsgSetAppDomainInfo(reqHandle, 1, "system_core") == 0, ret = -1);
+    AppDacInfo dacInfo = {};
+    dacInfo.uid = TEST_DAC_ID;  // 合法 app uid 占位（>= MIN_VALID_APP_UID）
+    dacInfo.gid = TEST_DAC_ID;
+    dacInfo.gidCount = 1;
+    dacInfo.gidTable[0] = TEST_DAC_ID;
+    APPSPAWN_CHECK_ONLY_EXPER(AppSpawnReqMsgSetAppDacInfo(reqHandle, &dacInfo) == 0, ret = -1);
+    APPSPAWN_CHECK_ONLY_EXPER(AppSpawnReqMsgSetAppFlag(reqHandle, APP_FLAGS_AGENT_BIN) == 0, ret = -1);
+    APPSPAWN_CHECK_ONLY_EXPER(AppSpawnReqMsgSetAppFlag(reqHandle, APP_FLAGS_ASANENABLED) == 0, ret = -1);
+    APPSPAWN_CHECK_ONLY_EXPER(AppSpawnReqMsgSetAppFlag(reqHandle, APP_FLAGS_HWASAN_ENABLED) == 0, ret = -1);
+    APPSPAWN_CHECK_ONLY_EXPER(AppSpawnReqMsgSetAppFlag(reqHandle, APP_FLAGS_TSAN_ENABLED) == 0, ret = -1);
+    APPSPAWN_CHECK_ONLY_EXPER(AppSpawnReqMsgSetAppFlag(reqHandle, APP_FLAGS_UBSAN_ENABLED) == 0, ret = -1);
+    APPSPAWN_CHECK_ONLY_EXPER(AppSpawnReqMsgSetAppFlag(reqHandle, APP_FLAGS_GWP_ENABLED_FORCE) == 0, ret = -1);
+    if (ret != 0) {
+        APPSPAWN_LOGW("Failed to fill agentbin msg tlvs");
+        AppSpawnReqMsgFree(reqHandle);
+        return 0;  // 构造失败由调用方自适应跳过
+    }
+    return reqHandle;
+}
+
+/*
+ * @tc.name: AgentBinAsanHooks_001
+ * @tc.desc: agentbin record (MSG_SPAWN_SERVICE_BIN + APP_FLAGS_AGENT_BIN) with the whole sanitizer
+ *           family requested (asan/hwasan/tsan/ubsan flags + gwp-asan force) still skips every
+ *           asan_detector side effect: spawn policy routes it to agentbin whose asanEnvEnable
+ *           is false, so neither hook injects env, marks APP_COLD_START, sets coldRunPath,
+ *           nor registers the gwp-asan ffrt hook. App-side injection for the same flags is
+ *           covered by AsanSpawnInitSpawningEnv02, subspawn-mode skip by SubspawnAsanHooks_001.
+ * @tc.type: FUNC
+ * @tc.require: issue2337
+ */
+HWTEST_F(AppSpawnAsanDetectorTest, AgentBinAsanHooks_001, TestSize.Level1)
+{
+    int ret = -1;
+    AppSpawnMgr *mgr = nullptr;
+    AppSpawnClientHandle clientHandle = nullptr;
+    AppSpawningCtx *property = nullptr;
+    do {
+        mgr = CreateAppSpawnMgr(MODE_FOR_APP_SPAWN);
+        ASSERT_NE(mgr, nullptr);
+
+        ret = AppSpawnClientInit(APPSPAWN_SERVER_NAME, &clientHandle);
+        APPSPAWN_CHECK(ret == 0, break, "Failed to create client %{public}s", APPSPAWN_SERVER_NAME);
+
+        SpawningTestHelper helper;
+        const char *bundleName = "com.example.myapplication";
+        AppSpawnReqMsgHandle reqHandle = BuildAgentBinSanitizerReqMsg(bundleName);
+        if (reqHandle == 0) {
+            ret = 0;  // 构造失败不判失败, 保持用例环境自适应
+            break;
+        }
+
+        property = helper.SpawningTestGetAppProperty(clientHandle, reqHandle);
+        if (property == nullptr) {
+            APPSPAWN_LOGE("Failed to get app property");
+            ret = -1;
+            break;
+        }
+        const uint32_t flags = property->client.flags;
+
+        // gwp-asan 注册路径的 mock 就绪: 若 policy 门失效, SetGwpAsanEnabled 会触发注册计数
+        g_mockRegisterFuncSymbol = reinterpret_cast<void *>(MockLibcGwpAsanRegisterFfrtStackFunc);
+        g_mockFfrtFuncSymbol = reinterpret_cast<void *>(MockFfrtGetCurrentCoroutineStack);
+
+        // 用例基准自洁: 宿主跑测环境可能自带 sanitizer 选项(闭源 asan 构建的
+        // CI/shell 会 export ASAN_OPTIONS/HWASAN_OPTIONS), 在调用被测 hook 前先清一次,
+        // 保证断言只检测 "hook 未新增注入" — 清理先于被测调用, 不会掩盖注入行为
+        // (此处直接展开 unsetenv 而非调用 ClearAsanEnv 辅助函数, 保持本用例自包含,
+        //  避免与基线中辅助函数的引入时序耦合)
+        unsetenv("LD_PRELOAD");
+        unsetenv("ASAN_OPTIONS");
+        unsetenv("TSAN_OPTIONS");
+        unsetenv("UBSAN_OPTIONS");
+        unsetenv("HWASAN_OPTIONS");
+
+        // agentbin 语义锚点: policy(asanEnvEnable=false) 跳过整个 sanitizer 家族环境注入
+        EXPECT_EQ(AsanSpawnGetSpawningFlag(mgr, property), 0);
+        EXPECT_EQ(AsanSpawnInitSpawningEnv(mgr, property), 0);
+        EXPECT_EQ(property->client.flags, flags);  // APP_COLD_START 未置位
+        EXPECT_EQ(property->forkCtx.coldRunPath, nullptr);
+        EXPECT_EQ(getenv("LD_PRELOAD"), nullptr);
+        EXPECT_EQ(getenv("ASAN_OPTIONS"), nullptr);
+        EXPECT_EQ(getenv("TSAN_OPTIONS"), nullptr);
+        EXPECT_EQ(getenv("UBSAN_OPTIONS"), nullptr);
+        EXPECT_EQ(getenv("HWASAN_OPTIONS"), nullptr);
+        EXPECT_EQ(g_registerCalledCount, 0);  // gwp-asan ffrt 注册未发生
+        ret = 0;
+    } while (0);
+    ResetRegisterFfrtStackFuncMock();
+    DeleteAppSpawningCtx(property);
+    AppSpawnClientDestroy(clientHandle);
+    DeleteAppSpawnMgr(mgr);
+    ASSERT_EQ(ret, 0);
+}
 }   // namespace OHOS

@@ -68,6 +68,7 @@ if (!defined(ohos_lite)) {
       "${appspawn_path}/standard/appspawn_service.c",
       "${appspawn_path}/util/src/appspawn_utils.c",
     ]
+    sources += [ "${appspawn_path}/standard/spawn_policy.c" ]
 
     # Stub and wrapper sources
     sources += [
