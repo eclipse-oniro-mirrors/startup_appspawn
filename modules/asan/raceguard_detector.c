@@ -83,7 +83,7 @@ APPSPAWN_STATIC int BuildRaceGuardPreloadValue(char *buf, size_t bufLen)
 
 /*
  * SetRaceGuardSpawningFlag - Decide the raceguard cold start in the parent process
- * (invoked at STAGE_PARENT_PRE_FORK, after asan's HOOK_PRIO_COMMON hook of the same
+ * (invoked at STAGE_PARENT_PRE_FORK, after asan(2000) and dfx(2500) hooks of the same
  * stage; sets coldRunPath/APP_COLD_START/APP_RACEGUARD_DETECTOR so the app
  * cold-starts via /system/asan/bin/appspawn with the raceguard runtime loaded).
  * The decision must live here: IsChildColdRun() controls the watcher timeout tier
@@ -113,9 +113,9 @@ APPSPAWN_STATIC int SetRaceGuardSpawningFlag(AppSpawnMgr *content, AppSpawningCt
     if (CheckSupportRaceGuardColdStart(GetBundleName(property)) != 0) {
         return 0;
     }
-    // Yield to an existing cold start: do not override when APP_COLD_START is already set
-    // (by asan etc. at this same parent stage, HOOK_PRIO_COMMON runs earlier), to avoid
-    // duplicate cold start or entry conflict
+    // Yield to an existing cold start: asan(2000)/dfx(2500) hooks of this parent stage
+    // run earlier and may have set APP_COLD_START; do not override to avoid duplicate
+    // cold start or entry conflict
     if (property->client.flags & APP_COLD_START) {
         return 0;
     }
@@ -212,8 +212,7 @@ APPSPAWN_STATIC int SetRaceGuardPreloadEnv(AppSpawnMgr *content, AppSpawningCtx 
 MODULE_CONSTRUCTOR(void)
 {
     APPSPAWN_LOGV("Load raceguard module ...");
-    // Priority 2600 > asan HOOK_PRIO_COMMON(2000): decide AFTER asan so an asan cold
-    // start (APP_COLD_START already set) wins over raceguard
+    // 2600 > asan(2000)/dfx(2500): decide after them so their cold start wins over raceguard
     AddAppSpawnHook(STAGE_PARENT_PRE_FORK, HOOK_PRIO_RACEGUARD, SetRaceGuardSpawningFlag);
     AddAppSpawnHook(STAGE_CHILD_PRE_COLDBOOT, HOOK_PRIO_RACEGUARD, SetRaceGuardPreloadEnv);
 }

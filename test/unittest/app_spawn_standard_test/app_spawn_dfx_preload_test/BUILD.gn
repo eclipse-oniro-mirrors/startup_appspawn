@@ -33,6 +33,7 @@ if (!defined(ohos_lite)) {
       "APPSPAWN_TEST",
       "APPSPAWN_CLIENT",
       "APPSPAWN_DEBUG",
+      "GetPreloadSoList=GetPreloadSoListStub",
     ]
 
     # Target code include dir
@@ -61,6 +62,7 @@ if (!defined(ohos_lite)) {
     sources += [
       "app_spawn_dfx_preload_test.cpp",
       "dfx_preload_test_helper.cpp",
+      "dfx_preload_stub.cpp",
     ]
 
     # Dependent code sources
