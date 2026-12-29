@@ -73,8 +73,10 @@ typedef struct {
 /**
  * @brief 按请求数据解析孵化策略（纯函数，零分配/零文件 I/O）。
  *
- * 分类信号 = 专用消息类型 MSG_SPAWN_SERVICE_BIN与报文标记 APP_FLAGS_DAEMON_BIN 必须同时成立。
- * 非 daemon 恒返 &g_profiles[0]（app），永不为 NULL。
+ * 解析器使用按优先顺序排列的不可变规则注册表。每条规则负责匹配一种请求，
+ * 命中后返回对应的策略画像。分类信号 = 专用消息类型 MSG_SPAWN_SERVICE_BIN
+ * 与报文标记 APP_FLAGS_DAEMON_BIN 必须同时成立。未命中专用规则时使用 app 画像，
+ * 永不返回 NULL。
  *
  * @param ctx 孵化上下文（含消息类型/TLV/ext）
  * @return 命中策略指针（永不为 NULL，未命中回退 app）

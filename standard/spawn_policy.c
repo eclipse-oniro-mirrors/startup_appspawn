@@ -15,7 +15,7 @@
 
 #include "spawn_policy.h"
 
-#include <string.h>
+#include <stddef.h>
 
 #include "appspawn.h"
 #include "appspawn_utils.h"
@@ -24,12 +24,9 @@
 #define DEFAULT_SUDO_CAPS_MASK 0x3fffffffff
 #define DEFAULT_SUDO_SELINUX_CTX "u:r:sudo_execv_label:s0"
 
-// γ paradigm: static const code profiles replace the JSON policy table.
-// g_profiles[0] = app (values match the former LoadDefaultAppPolicy exactly).
-// g_profiles[1] = daemon-owned (has owner ext → per-owner sandbox).
-// No fopen/cJSON_Parse runtime path; app behavior is 100% compile-time fixed.
-static const SpawnPolicy g_profiles[] = {
-    [0] = {
+// Policy profiles are immutable data. Matching is kept in the rule registry below so
+// adding a profile does not grow a condition chain in ResolvePolicy.
+static const SpawnPolicy g_appPolicy = {
         .name = "app",
         .uidFrom = POLICY_SRC_TLV_DAC,
         .gidFrom = POLICY_SRC_TLV_DAC,
@@ -44,9 +41,10 @@ static const SpawnPolicy g_profiles[] = {
         .schedEnable = true,
         .envEnable = true,
         .asanEnvEnable = true,
-    },
-    // identical for now; differentiated when per-owner sandbox root + system sandbox diverge
-    [1] = {
+};
+
+// identical for now; differentiated when per-owner sandbox root + system sandbox diverge
+static const SpawnPolicy g_daemonPolicy = {
         .name = "daemon-owned",
         .uidFrom = POLICY_SRC_FIXED,
         .uid = 0,
@@ -65,22 +63,49 @@ static const SpawnPolicy g_profiles[] = {
         .schedEnable = false,
         .envEnable = false,
         .asanEnvEnable = false,
-    },
+};
+
+typedef bool (*SpawnPolicyMatcher)(const AppSpawningCtx *ctx);
+
+typedef struct {
+    const SpawnPolicy *policy;
+    SpawnPolicyMatcher matcher;
+} SpawnPolicyRule;
+
+static bool MatchDaemonPolicy(const AppSpawningCtx *ctx)
+{
+    return ctx != NULL && ctx->message != NULL && IsDaemonBinMsg(ctx->message);
+}
+
+static bool MatchDefaultPolicy(const AppSpawningCtx *ctx)
+{
+    UNUSED(ctx);
+    return true;
+}
+
+// Rules are ordered from the most specific match to the fallback. This is a
+// chain-of-responsibility: the resolver is independent from profile contents and
+// each matcher can be tested or replaced in isolation.
+static const SpawnPolicyRule g_policyRules[] = {
+    { &g_daemonPolicy, MatchDaemonPolicy },
+    { &g_appPolicy, MatchDefaultPolicy },
 };
 
 const SpawnPolicy *ResolvePolicy(const AppSpawningCtx *ctx)
 {
     if (ctx == NULL || ctx->message == NULL) {
         APPSPAWN_LOGV("ResolvePolicy: NULL ctx, fallback app");
-        return &g_profiles[0];  // app fallback — never NULL
     }
-    const SpawnPolicy *pl = NULL;
-    if (IsDaemonBinMsg(ctx->message)) {
-        pl = &g_profiles[1];  // daemon-owned（MSG_SPAWN_SERVICE_BIN 且 APP_FLAGS_DAEMON_BIN）
-    } else {
-        pl = &g_profiles[0];
+    for (size_t i = 0; i < sizeof(g_policyRules) / sizeof(g_policyRules[0]); i++) {
+        if (g_policyRules[i].matcher(ctx)) {
+            APPSPAWN_LOGV("ResolvePolicy: %{public}s", g_policyRules[i].policy->name);
+            return g_policyRules[i].policy;
+        }
     }
-    APPSPAWN_LOGV("ResolvePolicy: %{public}s", pl->name);
-    return pl;
+
+    // Keep a defensive fallback if the registry is changed incorrectly. The
+    // default rule above makes this unreachable in normal builds.
+    APPSPAWN_LOGV("ResolvePolicy: empty registry, fallback app");
+    return &g_appPolicy;
 }
 
