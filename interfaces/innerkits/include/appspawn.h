@@ -262,6 +262,7 @@ typedef enum {
                                 // via daemon_bin_path (same bundle-libs allowlist as daemon)
     APP_FLAGS_NATIVE_BIN = 52,  // Native service bin: behavior identical to agentbin for now,
                                 // dedicated flag so callers can diverge without protocol churn
+    APP_FLAGS_WAIT_FOR_HIPERF = 53,  // Identify a debug image template that waits for hiperf release
     MAX_FLAGS_INDEX = 63,
 } AppFlagsIndex;
 

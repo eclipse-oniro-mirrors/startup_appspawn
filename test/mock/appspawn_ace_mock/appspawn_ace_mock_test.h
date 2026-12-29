@@ -29,6 +29,8 @@ int SetParameter(const char *key, const char *value);
 
 void SetMockDlprelinkReserveMemFailed(bool v);
 void SetMockDlprelinkRecordFailed(bool v);
+void SetMockTimerCreateFailed(bool v);
+void SetMockTimerSetTimeFailed(bool v);
 bool GetIsExecutedDlprelinkRegister(void);
 void ClearIsExecutedDlprelinkRegister(void);
 int dlprelink_reserve_mem(void);

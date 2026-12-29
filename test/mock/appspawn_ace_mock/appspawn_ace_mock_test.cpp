@@ -15,6 +15,8 @@
 
 #include "appspawn_ace_mock_test.h"
 
+#include <cerrno>
+#include <ctime>
 #include <string>
 
 #include "appspawn_utils.h"
@@ -122,4 +124,42 @@ int dlprelink_register(int fd)
 {
     g_isExecutedDlprelinkRegister = true;
     return 0;
+}
+
+static bool g_mockTimerCreateFailed = false;
+static bool g_mockTimerSetTimeFailed = false;
+
+void SetMockTimerCreateFailed(bool v)
+{
+    g_mockTimerCreateFailed = v;
+}
+
+void SetMockTimerSetTimeFailed(bool v)
+{
+    g_mockTimerSetTimeFailed = v;
+}
+
+extern "C" {
+int __real_timer_create(clockid_t clockid, struct sigevent *sevp, timer_t *timerid);
+int __real_timer_settime(timer_t timerid, int flags, const struct itimerspec *newValue,
+    struct itimerspec *oldValue);
+
+int __wrap_timer_create(clockid_t clockid, struct sigevent *sevp, timer_t *timerid)
+{
+    if (g_mockTimerCreateFailed) {
+        errno = EAGAIN;
+        return -1;
+    }
+    return __real_timer_create(clockid, sevp, timerid);
+}
+
+int __wrap_timer_settime(timer_t timerid, int flags, const struct itimerspec *newValue,
+    struct itimerspec *oldValue)
+{
+    if (g_mockTimerSetTimeFailed) {
+        errno = EINVAL;
+        return -1;
+    }
+    return __real_timer_settime(timerid, flags, newValue, oldValue);
+}
 }

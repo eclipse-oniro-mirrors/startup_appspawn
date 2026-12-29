@@ -14,9 +14,15 @@
  */
 
 #include <cerrno>
+#include <chrono>
+#include <csignal>
+#include <cstdint>
 #include <cstring>
 #include <map>
 #include <set>
+#include <sys/wait.h>
+#include <thread>
+#include <unistd.h>
 #include <gtest/gtest.h>
 #include <cJSON.h>
 
@@ -28,6 +34,8 @@
 #include "appspawn_service.h"
 #include "securec.h"
 #include "appspawn_ace_mock_test.h"
+
+extern "C" void __gcov_dump(void) __attribute__((weak));
 
 using namespace testing;
 using namespace testing::ext;
@@ -46,6 +54,7 @@ APPSPAWN_STATIC bool IsPrelinkEnable();
 APPSPAWN_STATIC void GetNames(const cJSON *root, std::set<std::string> &names, std::string key);
 APPSPAWN_STATIC int BuildFdInfoMap(const AppSpawnMsgNode *message, std::map<std::string, int> &fdMap, int isColdRun);
 APPSPAWN_STATIC void ClearEnvAndReturnSuccess(AppSpawnContent *content, AppSpawnClient *client);
+APPSPAWN_STATIC void WaitForHiperfRelease(int32_t releaseSec);
 
 namespace OHOS {
 class AppSpawnAceTest : public testing::Test {
@@ -733,6 +742,251 @@ HWTEST_F(AppSpawnAceTest, ClearEnvAndReturnSuccess_NullParam_001, TestSize.Level
     // call again to confirm behavior is stable
     EXPECT_NO_FATAL_FAILURE(ClearEnvAndReturnSuccess(content, client));
     SUCCEED();
+}
+
+// ==================== WaitForHiperf tests ====================
+
+constexpr int32_t CHILD_WAIT_TIMEOUT_MS = 5000;
+constexpr int32_t CHILD_WAIT_POLL_MS = 10;
+
+static pid_t WaitPidRetry(pid_t pid, int *status, int options)
+{
+    pid_t ret = -1;
+    do {
+        ret = waitpid(pid, status, options);
+    } while (ret < 0 && errno == EINTR);
+    return ret;
+}
+
+static pid_t WaitChildWithTimeout(pid_t pid, int *status, int options, int32_t timeoutMs)
+{
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+    while (std::chrono::steady_clock::now() < deadline) {
+        pid_t ret = WaitPidRetry(pid, status, options | WNOHANG);
+        if (ret != 0) {
+            return ret;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(CHILD_WAIT_POLL_MS));
+    }
+    return 0;
+}
+
+static void ReleaseChild(pid_t pid, int *status)
+{
+    (void)kill(pid, SIGCONT);
+    (void)WaitChildWithTimeout(pid, status, 0, CHILD_WAIT_TIMEOUT_MS);
+}
+
+static bool WaitChildStopped(pid_t pid, int *status)
+{
+    pid_t ret = WaitChildWithTimeout(pid, status, WUNTRACED, CHILD_WAIT_TIMEOUT_MS);
+    return ret == pid && WIFSTOPPED(*status) && WSTOPSIG(*status) == SIGSTOP;
+}
+
+enum class ChildExitCode : int32_t {
+    OK = 0,
+    RUN_CHILD_FAILED = 1,
+    CREATE_MGR_FAILED = 2,
+    CREATE_MSG_FAILED = 3,
+};
+
+static AppSpawnMsgNode *CreateMessageWithFlags(bool waitForHiperf, bool debuggable)
+{
+    AppSpawnMsgNode *message = CreateAppSpawnMsg();
+    if (message == nullptr) {
+        return nullptr;
+    }
+    const uint32_t flagCount = 2;
+    const uint32_t tlvLen = sizeof(AppSpawnTlv) + sizeof(AppSpawnMsgFlags) + flagCount * sizeof(uint32_t);
+    message->buffer = static_cast<uint8_t *>(calloc(1, tlvLen));
+    message->tlvOffset = static_cast<uint32_t *>(malloc(TLV_MAX * sizeof(uint32_t)));
+    if (message->buffer == nullptr || message->tlvOffset == nullptr) {
+        DeleteAppSpawnMsg(&message);
+        return nullptr;
+    }
+    for (uint32_t i = 0; i < TLV_MAX; ++i) {
+        message->tlvOffset[i] = INVALID_OFFSET;
+    }
+    AppSpawnTlv *tlv = reinterpret_cast<AppSpawnTlv *>(message->buffer);
+    tlv->tlvType = TLV_MSG_FLAGS;
+    tlv->tlvLen = tlvLen;
+    AppSpawnMsgFlags *msgFlags = reinterpret_cast<AppSpawnMsgFlags *>(message->buffer + sizeof(AppSpawnTlv));
+    msgFlags->count = flagCount;
+    message->tlvOffset[TLV_MSG_FLAGS] = 0;
+    message->tlvCount = 1;
+    if (waitForHiperf && SetAppSpawnMsgFlag(message, TLV_MSG_FLAGS, APP_FLAGS_WAIT_FOR_HIPERF) != 0) {
+        DeleteAppSpawnMsg(&message);
+        return nullptr;
+    }
+    if (debuggable && SetAppSpawnMsgFlag(message, TLV_MSG_FLAGS, APP_FLAGS_DEBUGGABLE) != 0) {
+        DeleteAppSpawnMsg(&message);
+        return nullptr;
+    }
+    return message;
+}
+
+[[noreturn]] static void DumpCoverageAndExit(int32_t code)
+{
+    if (__gcov_dump != nullptr) {
+        __gcov_dump();
+    }
+    _exit(code);
+}
+
+static void ExitChildWithRunChildThread(bool waitForHiperf, bool debuggable)
+{
+    AppSpawnMgr *mgr = CreateAppSpawnMgr(MODE_FOR_APP_SPAWN);
+    AppSpawningCtx *property = CreateAppSpawningCtx();
+    if (mgr == nullptr || property == nullptr) {
+        DumpCoverageAndExit(static_cast<int32_t>(ChildExitCode::CREATE_MGR_FAILED));
+    }
+    property->message = CreateMessageWithFlags(waitForHiperf, debuggable);
+    if (property->message == nullptr) {
+        DumpCoverageAndExit(static_cast<int32_t>(ChildExitCode::CREATE_MSG_FAILED));
+    }
+    int ret = RunChildThread(mgr, property);
+    DumpCoverageAndExit(static_cast<int32_t>(ret == 0 ? ChildExitCode::OK : ChildExitCode::RUN_CHILD_FAILED));
+}
+
+/**
+ * @brief WaitForHiperfRelease pauses the process until SIGCONT arrives
+ * @note Expected result: child stops with SIGSTOP, then resumes and exits 0
+ */
+HWTEST_F(AppSpawnAceTest, WaitForHiperfRelease_StopAndResume_001, TestSize.Level0)
+{
+    pid_t pid = fork();
+    ASSERT_GE(pid, 0);
+    if (pid == 0) {
+        WaitForHiperfRelease(35);
+        DumpCoverageAndExit(0);
+    }
+    int status = 0;
+    if (!WaitChildStopped(pid, &status)) {
+        ReleaseChild(pid, &status);
+        FAIL() << "child did not stop by SIGSTOP";
+    }
+    if (kill(pid, SIGCONT) != 0) {
+        ReleaseChild(pid, &status);
+        FAIL() << "failed to send SIGCONT";
+    }
+    if (WaitChildWithTimeout(pid, &status, 0, CHILD_WAIT_TIMEOUT_MS) != pid) {
+        ReleaseChild(pid, &status);
+        FAIL() << "child did not exit after SIGCONT";
+    }
+    EXPECT_TRUE(WIFEXITED(status));
+    EXPECT_EQ(WEXITSTATUS(status), 0);
+}
+
+/**
+ * @brief WaitForHiperfRelease returns without stopping when timer_create fails
+ * @note Expected result: child exits 0 immediately
+ */
+HWTEST_F(AppSpawnAceTest, WaitForHiperfRelease_TimerCreateFail_001, TestSize.Level0)
+{
+    pid_t pid = fork();
+    ASSERT_GE(pid, 0);
+    if (pid == 0) {
+        // Set the mock inside the child: the parent may clear it before the child runs.
+        SetMockTimerCreateFailed(true);
+        WaitForHiperfRelease(35);
+        SetMockTimerCreateFailed(false);
+        DumpCoverageAndExit(0);
+    }
+    int status = 0;
+    if (WaitChildWithTimeout(pid, &status, WUNTRACED, CHILD_WAIT_TIMEOUT_MS) != pid || !WIFEXITED(status)) {
+        ReleaseChild(pid, &status);
+        FAIL() << "timer_create failure should return without stopping";
+    }
+    EXPECT_EQ(WEXITSTATUS(status), 0);
+}
+
+/**
+ * @brief WaitForHiperfRelease returns without stopping when timer_settime fails
+ * @note Expected result: child exits 0 immediately
+ */
+HWTEST_F(AppSpawnAceTest, WaitForHiperfRelease_TimerSetTimeFail_001, TestSize.Level0)
+{
+    pid_t pid = fork();
+    ASSERT_GE(pid, 0);
+    if (pid == 0) {
+        // Set the mock inside the child: the parent may clear it before the child runs.
+        SetMockTimerSetTimeFailed(true);
+        WaitForHiperfRelease(35);
+        SetMockTimerSetTimeFailed(false);
+        DumpCoverageAndExit(0);
+    }
+    int status = 0;
+    if (WaitChildWithTimeout(pid, &status, WUNTRACED, CHILD_WAIT_TIMEOUT_MS) != pid || !WIFEXITED(status)) {
+        ReleaseChild(pid, &status);
+        FAIL() << "timer_settime failure should return without stopping";
+    }
+    EXPECT_EQ(WEXITSTATUS(status), 0);
+}
+
+/**
+ * @brief RunChildThread stops the debug image template when waitForHiperf flag is set
+ * @note Expected result: child stops before MainThread::Start, exits 0 after SIGCONT
+ */
+HWTEST_F(AppSpawnAceTest, App_Spawn_Ace_RunChild_WaitForHiperf_001, TestSize.Level0)
+{
+    pid_t pid = fork();
+    ASSERT_GE(pid, 0);
+    if (pid == 0) {
+        ExitChildWithRunChildThread(true, true);
+    }
+    int status = 0;
+    if (!WaitChildStopped(pid, &status)) {
+        ReleaseChild(pid, &status);
+        FAIL() << "RunChildThread did not stop for waitForHiperf flag";
+    }
+    if (kill(pid, SIGCONT) != 0) {
+        ReleaseChild(pid, &status);
+        FAIL() << "failed to send SIGCONT";
+    }
+    if (WaitChildWithTimeout(pid, &status, 0, CHILD_WAIT_TIMEOUT_MS) != pid) {
+        ReleaseChild(pid, &status);
+        FAIL() << "child did not exit after SIGCONT";
+    }
+    EXPECT_TRUE(WIFEXITED(status));
+    EXPECT_EQ(WEXITSTATUS(status), 0);
+}
+
+/**
+ * @brief RunChildThread does not stop without waitForHiperf flag
+ * @note Expected result: child runs normally and exits 0 without SIGSTOP
+ */
+HWTEST_F(AppSpawnAceTest, App_Spawn_Ace_RunChild_WaitForHiperf_002, TestSize.Level0)
+{
+    pid_t pid = fork();
+    ASSERT_GE(pid, 0);
+    if (pid == 0) {
+        ExitChildWithRunChildThread(false, true);
+    }
+    int status = 0;
+    if (WaitChildWithTimeout(pid, &status, WUNTRACED, CHILD_WAIT_TIMEOUT_MS) != pid || !WIFEXITED(status)) {
+        ReleaseChild(pid, &status);
+        FAIL() << "RunChildThread should not stop without waitForHiperf flag";
+    }
+    EXPECT_EQ(WEXITSTATUS(status), 0);
+}
+
+/**
+ * @brief RunChildThread does not stop when the target is not debuggable
+ * @note Expected result: child runs normally and exits 0 without SIGSTOP
+ */
+HWTEST_F(AppSpawnAceTest, App_Spawn_Ace_RunChild_WaitForHiperf_003, TestSize.Level0)
+{
+    pid_t pid = fork();
+    ASSERT_GE(pid, 0);
+    if (pid == 0) {
+        ExitChildWithRunChildThread(true, false);
+    }
+    int status = 0;
+    if (WaitChildWithTimeout(pid, &status, WUNTRACED, CHILD_WAIT_TIMEOUT_MS) != pid || !WIFEXITED(status)) {
+        ReleaseChild(pid, &status);
+        FAIL() << "RunChildThread should not stop without APP_FLAGS_DEBUGGABLE";
+    }
+    EXPECT_EQ(WEXITSTATUS(status), 0);
 }
 
 }   // namespace OHOS
