@@ -431,4 +431,34 @@ HWTEST_F(AppSpawnIsolateTest, SpawnSetPathMark_WithConfig, TestSize.Level0)
     UpdateOpenFunc(nullptr);
     UpdateIoctlFunc(nullptr);
 }
+
+/**
+ * @brief SpawnSetPathMark with MSG_SPAWN_NATIVE_PROCESS skips SetMark
+ *        Covers: line 282-284, GetAppSpawnMsgType == MSG_SPAWN_NATIVE_PROCESS -> return APPSPAWN_OK
+ */
+HWTEST_F(AppSpawnIsolateTest, SpawnSetPathMark_NativeProcess, TestSize.Level0)
+{
+    AppSpawnMgr *mgr = CreateAppSpawnMgr(MODE_FOR_NATIVE_SPAWN);
+    ASSERT_NE(mgr, nullptr);
+
+    int ret = SpawnSetPathMark(mgr, nullptr);
+    EXPECT_EQ(ret, APPSPAWN_OK);
+
+    DeleteAppSpawnMgr(mgr);
+}
+
+/**
+ * @brief SpawnSetPathMark with MODE_FOR_SUB_SPAWN skips SetMark
+ *        Covers: line 282-284, IsSubSpawnMode -> return APPSPAWN_OK
+ */
+HWTEST_F(AppSpawnIsolateTest, SpawnSetPathMark_SubSpawnMode, TestSize.Level0)
+{
+    AppSpawnMgr *mgr = CreateAppSpawnMgr(MODE_FOR_SUB_SPAWN);
+    ASSERT_NE(mgr, nullptr);
+
+    int ret = SpawnSetPathMark(mgr, nullptr);
+    EXPECT_EQ(ret, APPSPAWN_OK);
+
+    DeleteAppSpawnMgr(mgr);
+}
 }  // namespace OHOS

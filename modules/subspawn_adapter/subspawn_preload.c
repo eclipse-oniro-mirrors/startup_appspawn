@@ -31,13 +31,16 @@ static bool IsLibraryInPaths(const cJSON *libPaths, const char *library)
         return false;
     }
     const char *separator = strrchr(library, '/');
-    if (separator[1] == '\0') {
+    if (separator == NULL || separator[1] == '\0') {
         return false;
     }
     size_t directoryLength = separator == library ? 1 : (size_t)(separator - library);
     const cJSON *item = NULL;
     cJSON_ArrayForEach(item, libPaths) {
         const char *path = cJSON_GetStringValue(item);
+        if (path == NULL) {
+            return false;
+        }
         size_t length = strlen(path);
         while (length > 1 && path[length - 1] == '/') {
             --length;
