@@ -46,6 +46,8 @@ AppSpawnedProcess *InitSpawnedProcessInfo(AppSpawningCtx *property);
 void WriteSignalInfoToFd(AppSpawnedProcess *appInfo, AppSpawnContent *content, int signal);
 int32_t SetEnvInfo(const AppSpawnMgr *content, const AppSpawningCtx *property);
 int SpawnSetAppEnv(AppSpawnMgr *content, AppSpawningCtx *property);
+void SetProductivityFlagFromMsg(const AppSpawningCtx *property);
+int SetAppProductivityFlag(AppSpawnMgr *content, AppSpawningCtx *property);
 }
 
 #ifdef WITH_SELINUX
@@ -1283,6 +1285,216 @@ HWTEST_F(AppSpawnAppUidDacTest, AppUid_SetUidGid_SharedGidInvalidAppUid_001, Tes
         dacInfo->appUid = appUid;
         ExpectDacRejected(mgr.get(), property.get());
     }
+}
+
+/* cmd 38 mirrors ACCESS_TOKENID_SET_PRODUCTIVITY_FLAG = _IOW('A', 38, uint32_t). */
+// Build a spawn message with the SHAREUID / CUSTOM_SANDBOX bitmap bits set as requested.
+AppUidPropertyPtr MakeProductivityProperty(bool shareUid, bool customSandbox)
+{
+    AppUidPropertyPtr property(BuildAppUidProperty("com.test.productivity",
+        CUSTOM_SANDBOX_UID, CUSTOM_SANDBOX_APPUID, customSandbox), CleanupAppUidProperty);
+    if (property != nullptr && shareUid) {
+        (void)SetAppSpawnMsgFlag(property->message, TLV_MSG_FLAGS, APP_FLAGS_SHAREUID_ENABLED);
+    }
+    return property;
+}
+
+// Every productivity check reads the ioctl calls captured from the production hook.
+void ExpectProductivityFlagSent()
+{
+    EXPECT_EQ(AppUidMockFindOpenPath("/dev/access_token_id"), 1);
+    AppUidIoctlCall call = {};
+    ASSERT_EQ(AppUidMockFindIoctlCall(
+        AppUidMockEncodeIoctlCmd(1, APPUID_HM_SET_PRODUCTIVITY_FLAG), &call), 1);
+    EXPECT_EQ(call.value, 1U);
+    EXPECT_EQ(AppUidMockIoctlCallCount(), 1);
+}
+
+void ExpectProductivityFlagNotSent()
+{
+    EXPECT_EQ(AppUidMockFindIoctlCall(
+        AppUidMockEncodeIoctlCmd(1, APPUID_HM_SET_PRODUCTIVITY_FLAG), nullptr), 0);
+    EXPECT_EQ(AppUidMockFindOpenPath("/dev/access_token_id"), 0);
+}
+
+/*
+ * @tc.name: AppUid_Productivity_FlagMatrix_001
+ * @tc.desc: all four SHAREUID / CUSTOM_SANDBOX combinations - the productivity
+ *           ioctl is issued exactly once when either bit is set.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppSpawnAppUidDacTest, AppUid_Productivity_FlagMatrix_001, TestSize.Level0)
+{
+    const bool flagMatrix[][2] = {
+        {false, false}, {true, false}, {false, true}, {true, true},
+    };
+    for (const auto &flags : flagMatrix) {
+        SCOPED_TRACE(testing::Message() << "shareUid=" << flags[0] << ", customSandbox=" << flags[1]);
+        AppUidPropertyPtr property = MakeProductivityProperty(flags[0], flags[1]);
+        ASSERT_NE(property, nullptr);
+        AppUidMockReset();
+
+        SetProductivityFlagFromMsg(property.get());
+        if (flags[0] || flags[1]) {
+            ExpectProductivityFlagSent();
+        } else {
+            ExpectProductivityFlagNotSent();
+        }
+    }
+}
+
+/*
+ * @tc.name: AppUid_Productivity_PcModeIoctlSent_001
+ * @tc.desc: in PC mode the productivity flag reaches the kernel for both
+ *           appspawn and cold-run spawn requests.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppSpawnAppUidDacTest, AppUid_Productivity_PcModeIoctlSent_001, TestSize.Level0)
+{
+    AppUidMgrPtr mgr(CreateAppSpawnMgr(MODE_FOR_APP_SPAWN), DeleteAppSpawnMgr);
+    ASSERT_NE(mgr, nullptr);
+    SetNoShareFsEnable(true);
+    const RunMode modes[] = {MODE_FOR_APP_SPAWN, MODE_FOR_APP_COLD_RUN};
+    for (RunMode mode : modes) {
+        SCOPED_TRACE(testing::Message() << "mode=" << mode);
+        mgr->content.mode = mode;
+        AppUidPropertyPtr property = MakeProductivityProperty(false, true);
+        ASSERT_NE(property, nullptr);
+        AppUidMockReset();
+
+        EXPECT_EQ(SetAppProductivityFlag(mgr.get(), property.get()), 0);
+        ExpectProductivityFlagSent();
+    }
+}
+
+/*
+ * @tc.name: AppUid_Productivity_NoFlagNotSent_001
+ * @tc.desc: a non-productivity app never triggers the new ioctl, so the
+ *           existing spawn flow stays untouched.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppSpawnAppUidDacTest, AppUid_Productivity_NoFlagNotSent_001, TestSize.Level0)
+{
+    AppUidMgrPtr mgr(CreateAppSpawnMgr(MODE_FOR_APP_SPAWN), DeleteAppSpawnMgr);
+    ASSERT_NE(mgr, nullptr);
+    SetNoShareFsEnable(true);
+    AppUidPropertyPtr property = MakeProductivityProperty(false, false);
+    ASSERT_NE(property, nullptr);
+    AppUidMockReset();
+
+    EXPECT_EQ(SetAppProductivityFlag(mgr.get(), property.get()), 0);
+    ExpectProductivityFlagNotSent();
+}
+
+/*
+ * @tc.name: AppUid_Productivity_NonPcNotSent_001
+ * @tc.desc: on non-PC devices (nosharefs disabled) the flag is not sent
+ *           even when both spawn bits are set.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppSpawnAppUidDacTest, AppUid_Productivity_NonPcNotSent_001, TestSize.Level0)
+{
+    AppUidMgrPtr mgr(CreateAppSpawnMgr(MODE_FOR_APP_SPAWN), DeleteAppSpawnMgr);
+    ASSERT_NE(mgr, nullptr);
+    AppUidPropertyPtr property = MakeProductivityProperty(true, true);
+    ASSERT_NE(property, nullptr);
+    AppUidMockReset();
+
+    EXPECT_EQ(SetAppProductivityFlag(mgr.get(), property.get()), 0);
+    ExpectProductivityFlagNotSent();
+}
+
+/*
+ * @tc.name: AppUid_Productivity_NonAppSpawnModeNotSent_001
+ * @tc.desc: nweb/native/cjapp/hybrid/subspawn variants never send the flag.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppSpawnAppUidDacTest, AppUid_Productivity_NonAppSpawnModeNotSent_001, TestSize.Level1)
+{
+    AppUidMgrPtr mgr(CreateAppSpawnMgr(MODE_FOR_APP_SPAWN), DeleteAppSpawnMgr);
+    ASSERT_NE(mgr, nullptr);
+    SetNoShareFsEnable(true);
+    const RunMode modes[] = {
+        MODE_FOR_NWEB_SPAWN, MODE_FOR_NATIVE_SPAWN, MODE_FOR_CJAPP_SPAWN,
+        MODE_FOR_HYBRID_SPAWN, MODE_FOR_SUB_SPAWN,
+    };
+    for (RunMode mode : modes) {
+        SCOPED_TRACE(testing::Message() << "mode=" << mode);
+        mgr->content.mode = mode;
+        AppUidPropertyPtr property = MakeProductivityProperty(false, true);
+        ASSERT_NE(property, nullptr);
+        AppUidMockReset();
+
+        EXPECT_EQ(SetAppProductivityFlag(mgr.get(), property.get()), 0);
+        ExpectProductivityFlagNotSent();
+    }
+}
+
+/*
+ * @tc.name: AppUid_Productivity_SubspawnCreateNotSent_001
+ * @tc.desc: a subspawn instance create request execs the subspawn server, so
+ *           no flag is sent; a normal MSG_APP_SPAWN request still sends it.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppSpawnAppUidDacTest, AppUid_Productivity_SubspawnCreateNotSent_001, TestSize.Level1)
+{
+    AppUidMgrPtr mgr(CreateAppSpawnMgr(MODE_FOR_APP_SPAWN), DeleteAppSpawnMgr);
+    ASSERT_NE(mgr, nullptr);
+    SetNoShareFsEnable(true);
+    AppUidPropertyPtr property = MakeProductivityProperty(false, true);
+    ASSERT_NE(property, nullptr);
+    AppUidMockReset();
+
+    property->message->msgHeader.msgType = MSG_SUBSPAWN_CREATE;
+    EXPECT_EQ(SetAppProductivityFlag(mgr.get(), property.get()), 0);
+    ExpectProductivityFlagNotSent();
+
+    AppUidMockReset();
+    property->message->msgHeader.msgType = MSG_APP_SPAWN;
+    EXPECT_EQ(SetAppProductivityFlag(mgr.get(), property.get()), 0);
+    ExpectProductivityFlagSent();
+}
+
+/*
+ * @tc.name: AppUid_Productivity_KernelFailDegrade_001
+ * @tc.desc: a failing kernel ioctl or a missing device only logs a warning,
+ *           the hook still returns 0 and the spawn flow continues.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppSpawnAppUidDacTest, AppUid_Productivity_KernelFailDegrade_001, TestSize.Level1)
+{
+    AppUidMgrPtr mgr(CreateAppSpawnMgr(MODE_FOR_APP_SPAWN), DeleteAppSpawnMgr);
+    ASSERT_NE(mgr, nullptr);
+    SetNoShareFsEnable(true);
+    AppUidPropertyPtr property = MakeProductivityProperty(false, true);
+    ASSERT_NE(property, nullptr);
+
+    AppUidMockReset();
+    AppUidMockSetIoctlRet(-1);
+    EXPECT_EQ(SetAppProductivityFlag(mgr.get(), property.get()), 0);
+    ExpectProductivityFlagSent();  // the ioctl was attempted, the failure is logged
+
+    AppUidMockReset();
+    AppUidMockSetOpenRet(-1);
+    EXPECT_EQ(SetAppProductivityFlag(mgr.get(), property.get()), 0);
+    EXPECT_EQ(AppUidMockFindOpenPath("/dev/access_token_id"), 1);  // open was attempted
+    EXPECT_EQ(AppUidMockIoctlCallCount(), 0);
+}
+
+/*
+ * @tc.name: AppUid_Productivity_NullPropertyNotSent_001
+ * @tc.desc: a null spawn context does not crash and does not send the flag.
+ * @tc.type: FUNC
+ */
+HWTEST_F(AppSpawnAppUidDacTest, AppUid_Productivity_NullPropertyNotSent_001, TestSize.Level1)
+{
+    AppUidMgrPtr mgr(CreateAppSpawnMgr(MODE_FOR_APP_SPAWN), DeleteAppSpawnMgr);
+    ASSERT_NE(mgr, nullptr);
+    SetNoShareFsEnable(true);
+    AppUidMockReset();
+
+    EXPECT_EQ(SetAppProductivityFlag(mgr.get(), nullptr), 0);
+    ExpectProductivityFlagNotSent();
 }
 
 }  // namespace

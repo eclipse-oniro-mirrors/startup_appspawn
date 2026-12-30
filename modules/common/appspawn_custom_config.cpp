@@ -17,6 +17,7 @@
 #include <fstream>
 #include <climits>
 #include <sys/ioctl.h>
+#include <fcntl.h>
 
 #include "securec.h"
 #include "appspawn_utils.h"
@@ -173,6 +174,7 @@ enum {
     HM_SET_ENTERPRISE_SPACE_ID,
     HM_SET_APPUID = 31,
     HM_GET_APPUID = 32,
+    HM_SET_PRODUCTIVITY_FLAG = 38,
     HM_ACCESS_TOKENID_MAX_NR
 };
 
@@ -180,6 +182,8 @@ enum {
 #define ACCESS_TOKENID_GET_USERID _IOR(HM_ACCESS_TOKEN_ID_IOCTL_BASE, HM_GET_USERID, uint32_t)
 #define ACCESS_TOKENID_SET_APPUID _IOW(HM_ACCESS_TOKEN_ID_IOCTL_BASE, HM_SET_APPUID, uint32_t)
 #define ACCESS_TOKENID_GET_APPUID _IOR(HM_ACCESS_TOKEN_ID_IOCTL_BASE, HM_GET_APPUID, uint32_t)
+#define ACCESS_TOKENID_SET_PRODUCTIVITY_FLAG \
+    _IOW(HM_ACCESS_TOKEN_ID_IOCTL_BASE, HM_SET_PRODUCTIVITY_FLAG, uint32_t)
 
 constexpr const char* HDAC_DEV = "/dev/access_token_id";
 
@@ -364,6 +368,35 @@ void SetAgentIdFromMsg(const AppSpawningCtx *property)
         "Get proc pid failed: %{public}d, skip agentId write to kernel", pid);
 
     (void)SetHdacAgentId(agentId, userId, static_cast<uint32_t>(pid));
+}
+
+static int SetKernelProductivityFlag(void)
+{
+    int fd = open(HDAC_DEV, O_WRONLY | O_CLOEXEC);
+    APPSPAWN_CHECK_LOGW(fd >= 0, return -1,
+        "Failed to open %{public}s: %{public}s", HDAC_DEV, strerror(errno));
+    uint32_t flag = 1;
+    int rc = ioctl(fd, ACCESS_TOKENID_SET_PRODUCTIVITY_FLAG, &flag);
+    if (rc != 0) {
+        APPSPAWN_LOGW("Failed to set productivity flag: %{public}s", strerror(errno));
+        close(fd);
+        return -1;
+    }
+    close(fd);
+    return 0;
+}
+
+// Productivity apps are identified by the existing shared-uid or custom-sandbox spawn flags.
+void SetProductivityFlagFromMsg(const AppSpawningCtx *property)
+{
+    bool isShareUid = CheckAppMsgFlagsSet(property, APP_FLAGS_SHAREUID_ENABLED) != 0;
+    bool isCustomSandbox = CheckAppMsgFlagsSet(property, APP_FLAGS_CUSTOM_SANDBOX) != 0;
+    if (!isShareUid && !isCustomSandbox) {
+        return;
+    }
+    APPSPAWN_LOGV("SetProductivityFlagFromMsg: shareUid=%{public}d, customSandbox=%{public}d",
+        isShareUid ? 1 : 0, isCustomSandbox ? 1 : 0);
+    (void)SetKernelProductivityFlag();
 }
 
 // ioctl only takes effect on the calling thread.
