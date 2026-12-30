@@ -96,8 +96,7 @@ static int AppSpawnCreateSubspawnChild(AppSpawnContent *content, AppSpawnClient 
 
 typedef struct {
     bool coldRun;
-    bool allowColdStart;
-    bool completed;
+    bool coldStartCompleted;
     bool isAppspawn;
     int replyResult;
 } SpawnChildLifecycle;
@@ -132,12 +131,12 @@ static int ExecuteClearEnvStage(AppSpawnContent *content, AppSpawnClient *client
 static int ExecuteColdStartStage(AppSpawnContent *content, AppSpawnClient *client,
     SpawnChildLifecycle *lifecycle)
 {
-    if (!lifecycle->allowColdStart || (client->flags & APP_COLD_START) == 0 ||
+    if (lifecycle->coldRun || (client->flags & APP_COLD_START) == 0 ||
         content->coldStartApp == NULL) {
         return 0;
     }
     if (content->coldStartApp(content, client) == 0) {
-        lifecycle->completed = true;
+        lifecycle->coldStartCompleted = true;
         return 0;
     }
     APPSPAWN_LOGW("AppSpawnChild cold start fail %{public}u", client->id);
@@ -185,7 +184,7 @@ static int ExecutePostReplyAndTargetStage(AppSpawnContent *content, AppSpawnClie
         ret = content->runChildProcessor(content, client);
     }
     if (ret != 0) {
-        APPSPAWN_CHECK_ONLY_EXPER(lifecycle->isAppspawn || lifecycle->coldRun,
+        APPSPAWN_CHECK_ONLY_EXPER(!lifecycle->isAppspawn && !lifecycle->coldRun,
             NotifyResToParent(content, client, ret));
         AppSpawnEnvClear(content, client);
     }
@@ -212,14 +211,13 @@ int AppSpawnRunChildLifecycle(AppSpawnContent *content, AppSpawnClient *client, 
 #endif
     SpawnChildLifecycle lifecycle = {
         .coldRun = coldRun,
-        .allowColdStart = !coldRun,
-        .completed = false,
+        .coldStartCompleted = false,
         .isAppspawn = (content->mode == MODE_FOR_APP_SPAWN || content->mode == MODE_FOR_APP_COLD_RUN),
         .replyResult = 0,
     };
-    for (size_t i = 0; i < sizeof(g_spawnChildStages) / sizeof(g_spawnChildStages[0]); i++) {
+    for (size_t i = 0; i < ARRAY_LENGTH(g_spawnChildStages); i++) {
         int ret = g_spawnChildStages[i].execute(content, client, &lifecycle);
-        if (lifecycle.completed) {
+        if (lifecycle.coldStartCompleted) {
             return 0;
         }
         APPSPAWN_CHECK_ONLY_EXPER(ret == 0,
@@ -325,7 +323,7 @@ static const SpawnProcessStrategy g_spawnProcessStrategies[] = {
 
 static SpawnProcessCreator FindSpawnProcessCreator(RunMode mode)
 {
-    for (size_t i = 0; i < sizeof(g_spawnProcessStrategies) / sizeof(g_spawnProcessStrategies[0]); i++) {
+    for (size_t i = 0; i < ARRAY_LENGTH(g_spawnProcessStrategies); i++) {
         if (g_spawnProcessStrategies[i].mode == mode || g_spawnProcessStrategies[i].mode == MODE_INVALID) {
             return g_spawnProcessStrategies[i].create;
         }

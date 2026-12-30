@@ -96,7 +96,7 @@ const SpawnPolicy *ResolvePolicy(const AppSpawningCtx *ctx)
     if (ctx == NULL || ctx->message == NULL) {
         APPSPAWN_LOGV("ResolvePolicy: NULL ctx, fallback app");
     }
-    for (size_t i = 0; i < sizeof(g_policyRules) / sizeof(g_policyRules[0]); i++) {
+    for (size_t i = 0; i < ARRAY_LENGTH(g_policyRules); i++) {
         if (g_policyRules[i].matcher(ctx)) {
             APPSPAWN_LOGV("ResolvePolicy: %{public}s", g_policyRules[i].policy->name);
             return g_policyRules[i].policy;

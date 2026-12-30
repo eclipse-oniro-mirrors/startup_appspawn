@@ -1699,14 +1699,14 @@ static int PrepareSpawnRequest(AppSpawnContent *content, AppSpawningCtx *propert
         { STAGE_PARENT_MSG_DECODE, HOOK_STOP_WHEN_ERROR, "STAGE_PARENT_MSG_DECODE" },
         { STAGE_PARENT_PRE_FORK, HOOK_STOP_WHEN_ERROR, "STAGE_PARENT_PRE_FORK" },
     };
-    for (size_t i = 0; i < sizeof(stages) / sizeof(stages[0]); i++) {
+    for (size_t i = 0; i < ARRAY_LENGTH(stages); i++) {
         int ret = ExecuteSpawnParentStage(content, property, &stages[i]);
         if (ret != 0) {
             *failedStage = i;
             return ret;
         }
     }
-    *failedStage = sizeof(stages) / sizeof(stages[0]);
+    *failedStage = ARRAY_LENGTH(stages);
     return 0;
 }
 
