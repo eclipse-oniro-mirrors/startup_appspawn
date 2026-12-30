@@ -158,8 +158,13 @@ static constexpr uint32_t PARAM_MOCK_VALUE_LEN = 128;
 static char g_cryptoStatus[PARAM_MOCK_VALUE_LEN] = {0};
 static char g_dlpErrorCode[PARAM_MOCK_VALUE_LEN] = {0};
 static char g_subspawnSupport[PARAM_MOCK_VALUE_LEN] = {0};
+static char g_agentLockStatus[PARAM_MOCK_VALUE_LEN] = {0};
+static constexpr char LOCK_STATUS_PARAM_PREFIX[] = "startup.appspawn.lockstatus_";
 int SetParameter(const char *key, const char *value)
 {
+    if (strncmp(key, LOCK_STATUS_PARAM_PREFIX, sizeof(LOCK_STATUS_PARAM_PREFIX) - 1) == 0) {
+        return strcpy_s(g_agentLockStatus, sizeof(g_agentLockStatus), value) == 0 ? 0 : -1;
+    }
     if (strcmp(key, "const.startup.appspawn_support_subspawn.enable") == 0) {
         return strcpy_s(g_subspawnSupport, sizeof(g_subspawnSupport), value) == 0 ? 0 : -1;
     }
@@ -284,6 +289,12 @@ int GetParameter(const char *key, const char *def, char *value, uint32_t len)
 {
     static uint32_t count = 0;
     count++;
+    if (strncmp(key, LOCK_STATUS_PARAM_PREFIX, sizeof(LOCK_STATUS_PARAM_PREFIX) - 1) == 0) {
+        if (g_agentLockStatus[0] == '\0') {
+            return -1;
+        }
+        return strcpy_s(value, len, g_agentLockStatus) == 0 ? strlen(g_agentLockStatus) : -1;
+    }
     if (strcmp(key, "startup.appspawn.cold.boot") == 0) {
         return strcpy_s(value, len, "true") == 0 ? strlen("true") : -1;
     }

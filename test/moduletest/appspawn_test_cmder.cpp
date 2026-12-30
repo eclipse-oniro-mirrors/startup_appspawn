@@ -40,7 +40,6 @@
 #define MAX_SEND 200
 #define PTY_PATH_SIZE 128
 #define DEFAULT_TEST_DAC_ID 20010029
-#define BIN_KIND_DAEMON "daemon"
 
 namespace OHOS {
 namespace AppSpawnModuleTest {
@@ -403,19 +402,6 @@ int AppSpawnTestCommander::AddStandardTlvsOrDefault(const cJSON *appInfoConfig, 
     return 0;
 }
 
-static void GetBinKindFlagFromJson(const cJSON *appInfoConfig, int32_t *binKindFlag)
-{
-    const char *binKind = GetStringFromJsonObj(appInfoConfig, "bin-kind");
-    if (binKind == nullptr) {
-        return;
-    }
-    printf("receive bin-kind: %s \n", binKind);
-    if (strcmp(binKind, BIN_KIND_DAEMON) == 0) {
-        *binKindFlag = APP_FLAGS_DAEMON_BIN;
-    }
-    return;
-}
-
 int AppSpawnTestCommander::BuildDaemonMsgFromJson(const cJSON *appInfoConfig, AppSpawnReqMsgHandle reqHandle)
 {
     int ret = AddStandardTlvsOrDefault(appInfoConfig, reqHandle);
@@ -428,12 +414,6 @@ int AppSpawnTestCommander::BuildDaemonMsgFromJson(const cJSON *appInfoConfig, Ap
     }
     ret = AppSpawnReqMsgAddStringInfo(reqHandle, MSG_EXT_NAME_DAEMON_BIN_PATH, binPath.c_str());
     APPSPAWN_CHECK(ret == 0, return -1, "Failed to add daemon bin path %{public}s", binPath.c_str());
-
-    int32_t binKindFlag = -1;
-    GetBinKindFlagFromJson(appInfoConfig, &binKindFlag);
-    if (binKindFlag != -1) {
-        (void)AppSpawnReqMsgSetAppFlag(reqHandle, static_cast<AppFlagsIndex>(binKindFlag));
-    }
     return 0;
 }
 

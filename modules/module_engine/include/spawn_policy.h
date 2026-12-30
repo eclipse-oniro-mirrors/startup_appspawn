@@ -20,7 +20,8 @@
 #include <stdint.h>
 #include <sys/types.h>
 
-#include "appspawn_hook.h"  // AppSpawningCtx forward decl
+#include "appspawn_hook.h"      // AppSpawningCtx forward decl
+#include "appspawn_manager.h"   // ServiceBinKind
 
 #ifdef __cplusplus
 #if __cplusplus
@@ -50,7 +51,8 @@ typedef enum {
  *
  */
 typedef struct {
-    char name[SPAWN_POLICY_NAME_LEN];   // "app" / "daemon-owned"
+    char name[SPAWN_POLICY_NAME_LEN];   // "app" / "daemon-owned" / "agentbin"
+    ServiceBinKind kind;                // None for app, others for bin kind
     PolicySrc uidFrom;
     PolicySrc gidFrom;
     uid_t uid;                          // POLICY_SRC_FIXED 时的固定 uid（daemon=0）
@@ -61,6 +63,8 @@ typedef struct {
     char selinuxCtx[SPAWN_POLICY_SELINUX_LEN]; // POLICY_SRC_SELINUX_SUDO 时的 ctx
     PolicySrc processNameFrom;          // TLV_BUNDLE (app) / EXT_BIN_PATH (daemon basename)
     PolicySrc execFrom;                 // TLV_HAP_ENTRY (app) / EXT_BIN_PATH (daemon)
+    bool unlockCheck;                   //startup.appspawn.lockstatus_<userId>
+                                        // agentbin/nativebin = true，daemon-owned/app = false
     bool setFileDescriptors;           // app=true / daemon=true（重定向 /dev/null）
     bool xpmEnable;                     // app=true / daemon=true
     bool silkEnable;                    // app=true / daemon=false
@@ -80,6 +84,8 @@ typedef struct {
  * @return 命中策略指针（永不为 NULL，未命中回退 app）
  */
 const SpawnPolicy *ResolvePolicy(const AppSpawningCtx *ctx);
+
+bool CheckEnableUnlock(const AppSpawnMsgNode *message);
 
 #ifdef __cplusplus
 #if __cplusplus

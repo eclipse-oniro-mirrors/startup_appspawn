@@ -58,6 +58,7 @@ if (!defined(ohos_lite)) {
       "${appspawn_path}/util/src/appspawndf_utils.cpp",
       "${appspawn_path}/test/unittest/app_spawn_standard_test/spawning_fd_manager_test/spawning_fd_test.cpp",
     ]
+    sources += [ "${appspawn_path}/standard/spawn_policy.c" ]
 
     deps = []
 

@@ -69,6 +69,7 @@ if (!defined(ohos_lite)) {
       "${appspawn_path}/util/src/appspawn_utils.c",
       "${appspawn_path}/util/src/appspawndf_utils.cpp",
     ]
+    sources += [ "${appspawn_path}/standard/spawn_policy.c" ]
     sources += appspawn_sandbox_src
 
     sources += [ "app_spawn_start_service_test.cpp" ]

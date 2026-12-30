@@ -95,6 +95,7 @@ if (!defined(ohos_lite)) {
     if (build_selinux) {
       defines += [ "WITH_SELINUX" ]
       external_deps += [
+        "selinux:libselinux",
         "selinux_adapter:libhap_restorecon",
       ]
     }

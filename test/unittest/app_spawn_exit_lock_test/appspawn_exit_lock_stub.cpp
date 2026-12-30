@@ -36,6 +36,19 @@ int AddProcessMgrHook(AppSpawnHookStage stage, int prio, ProcessChangeHook hook)
     return 0;
 }
 
+// servicebin selinux check hook entry: exit-lock cases do not cover the
+// selinux path; stub it to succeed so this target stays focused on exit-lock
+// semantics while the adapter keeps its production call shape
+int AppSpawnHookExecute(AppSpawnHookStage stage, uint32_t flags, AppSpawnContent *content,
+    AppSpawnClient *client)
+{
+    (void)stage;
+    (void)flags;
+    (void)content;
+    (void)client;
+    return 0;
+}
+
 int GetParameter(const char *key, const char *def, char *value, uint32_t len)
 {
     if (strcmp(key, "startup.appspawn.lockstatus_100") == 0) {
