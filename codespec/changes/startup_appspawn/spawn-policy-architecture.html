@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AppSpawn 孵化策略与生命周期架构设计</title>
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f4f7fb;
+      --panel: #ffffff;
+      --ink: #172033;
+      --muted: #5e6b82;
+      --line: #d9e1ed;
+      --blue: #2563eb;
+      --blue-soft: #eaf1ff;
+      --green: #087f5b;
+      --green-soft: #e8f8f2;
+      --orange: #b45309;
+      --orange-soft: #fff4e5;
+      --purple: #6d28d9;
+      --purple-soft: #f1ebff;
+      --shadow: 0 16px 40px rgba(23, 32, 51, 0.08);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: Inter, "Noto Sans SC", "Microsoft YaHei", sans-serif;
+      line-height: 1.65;
+    }
+    .page { max-width: 1180px; margin: 0 auto; padding: 42px 24px 72px; }
+    .hero {
+      padding: 42px 46px;
+      color: #fff;
+      border-radius: 24px;
+      background: linear-gradient(120deg, #152a58 0%, #2563eb 58%, #4f46e5 100%);
+      box-shadow: var(--shadow);
+    }
+    .eyebrow { margin: 0 0 10px; color: #c9d8ff; font-size: 13px; letter-spacing: .12em; text-transform: uppercase; }
+    h1 { margin: 0; font-size: clamp(30px, 5vw, 52px); line-height: 1.15; letter-spacing: -.03em; }
+    .hero p { max-width: 780px; margin: 18px 0 0; color: #e4ebff; font-size: 17px; }
+    .section { margin-top: 28px; padding: 30px 32px; border: 1px solid var(--line); border-radius: 18px; background: var(--panel); box-shadow: var(--shadow); }
+    h2 { margin: 0 0 16px; font-size: 27px; letter-spacing: -.02em; }
+    h3 { margin: 26px 0 10px; font-size: 19px; }
+    p { margin: 9px 0; }
+    .muted { color: var(--muted); }
+    .grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
+    .card { padding: 20px; border: 1px solid var(--line); border-radius: 14px; background: #fbfcfe; }
+    .card h3 { margin-top: 0; }
+    .card.blue { border-color: #bcd0ff; background: var(--blue-soft); }
+    .card.green { border-color: #b6ead9; background: var(--green-soft); }
+    .card.orange { border-color: #f5d5a6; background: var(--orange-soft); }
+    .card.purple { border-color: #d8c6ff; background: var(--purple-soft); }
+    .badge { display: inline-block; margin-bottom: 9px; padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 700; color: var(--blue); background: #d8e5ff; }
+    .diagram { overflow-x: auto; margin-top: 18px; padding: 18px; border: 1px solid var(--line); border-radius: 14px; background: #fbfcfe; }
+    .mermaid { min-width: 760px; text-align: center; }
+    table { width: 100%; border-collapse: collapse; margin-top: 14px; font-size: 14px; }
+    th, td { padding: 12px 13px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+    th { color: #30405d; background: #f2f5fa; font-weight: 700; }
+    code { padding: 2px 5px; border-radius: 5px; color: #243b67; background: #eef2f8; font-family: "IBM Plex Mono", Consolas, monospace; font-size: .9em; }
+    pre { overflow-x: auto; margin: 14px 0; padding: 18px; border-radius: 12px; color: #d9e7ff; background: #101827; font: 13px/1.6 "IBM Plex Mono", Consolas, monospace; }
+    .steps { counter-reset: step; display: grid; gap: 12px; margin-top: 16px; }
+    .step { display: grid; grid-template-columns: 38px 1fr; gap: 13px; align-items: start; }
+    .step::before { counter-increment: step; content: counter(step); display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; color: #fff; background: var(--blue); font-weight: 800; }
+    .step strong { display: block; margin-bottom: 2px; }
+    .legend { display: flex; flex-wrap: wrap; gap: 10px 18px; margin-top: 16px; color: var(--muted); font-size: 13px; }
+    .legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 3px; background: var(--blue); }
+    .legend .green::before { background: var(--green); }
+    .legend .orange::before { background: var(--orange); }
+    .legend .purple::before { background: var(--purple); }
+    .footer { margin-top: 26px; color: var(--muted); font-size: 13px; text-align: center; }
+    @media (max-width: 650px) {
+      .page { padding: 20px 12px 42px; }
+      .hero, .section { padding: 24px 20px; border-radius: 15px; }
+      h2 { font-size: 23px; }
+      .mermaid { min-width: 640px; }
+    }
+  </style>
+</head>
+<body>
+  <main class="page">
+    <header class="hero">
+      <p class="eyebrow">OpenHarmony Startup AppSpawn</p>
+      <h1>孵化策略与生命周期架构设计</h1>
+      <p>通过请求事实、策略决策、动作计划和平台能力四层解耦多种应用类型、权限组合、构建特性与平台差异，让新增定制逻辑转化为注册扩展，而不是继续堆叠在孵化主流程中。</p>
+    </header>
+
+    <section class="section">
+      <h2>现状与目标</h2>
+      <div class="grid">
+        <article class="card orange">
+          <span class="badge">现状</span>
+          <h3>条件分支分散</h3>
+          <p>应用类型、消息类型、权限标记、平台宏和特殊模式同时参与判断。相同条件在多个 hook 中重复出现。</p>
+        </article>
+        <article class="card orange">
+          <span class="badge">现状</span>
+          <h3>策略与执行耦合</h3>
+          <p><code>SpawnPolicy</code> 已经能够描述部分权限，但具体动作仍然由各个函数自行决定是否执行。</p>
+        </article>
+        <article class="card green">
+          <span class="badge">目标</span>
+          <h3>一次归一化</h3>
+          <p>从请求中生成稳定的 <code>SpawnFacts</code>，后续阶段只依赖事实对象，不再重复解析 mode 和 flags。</p>
+        </article>
+        <article class="card green">
+          <span class="badge">目标</span>
+          <h3>注册式扩展</h3>
+          <p>新增应用类型、权限动作或平台能力时增加规则和处理器，孵化主流程保持稳定。</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="section">
+      <h2>总体架构</h2>
+      <p class="muted">核心流程只负责组织生命周期。策略选择、动作执行和平台适配分别由独立注册表提供。</p>
+      <div class="diagram">
+        <div class="mermaid">
+flowchart LR
+    A[AppSpawnMsg] --> B[SpawnFactsBuilder<br/>请求事实构建]
+    B --> C[PolicyResolver<br/>策略规则注册表]
+    C --> D[SpawnDecision<br/>权限与行为决策]
+    B --> E[PlatformResolver<br/>平台能力注册表]
+    D --> F[SpawnPlanBuilder<br/>动作计划]
+    E --> F
+    F --> G[LifecycleExecutor<br/>阶段执行器]
+    G --> H[ActionRegistry<br/>动作处理器]
+    H --> I[PlatformOps<br/>平台适配实现]
+    G --> J[ChildProcessor<br/>目标进程启动]
+    K[External Modules] --> H
+    L[Build Features] --> E
+    style B fill:#eaf1ff,stroke:#2563eb,color:#172033
+    style C fill:#f1ebff,stroke:#6d28d9,color:#172033
+    style D fill:#f1ebff,stroke:#6d28d9,color:#172033
+    style E fill:#e8f8f2,stroke:#087f5b,color:#172033
+    style F fill:#fff4e5,stroke:#b45309,color:#172033
+    style G fill:#eaf1ff,stroke:#2563eb,color:#172033
+    style H fill:#fff4e5,stroke:#b45309,color:#172033
+    style I fill:#e8f8f2,stroke:#087f5b,color:#172033
+        </div>
+      </div>
+      <div class="legend">
+        <span>事实和生命周期</span>
+        <span class="purple">策略和决策</span>
+        <span class="green">平台能力</span>
+        <span class="orange">计划和动作</span>
+      </div>
+    </section>
+
+    <section class="section">
+      <h2>孵化逻辑视图</h2>
+      <div class="diagram">
+        <div class="mermaid">
+sequenceDiagram
+    participant Client as 客户端
+    participant Server as AppSpawn服务
+    participant Facts as Facts构建器
+    participant Policy as PolicyResolver
+    participant Plan as SpawnPlan
+    participant Platform as PlatformOps
+    participant Child as 子进程
+
+    Client->>Server: 发送孵化请求
+    Server->>Server: 校验和解码消息
+    Server->>Facts: 归一化 mode、flags、消息类型
+    Facts-->>Server: SpawnFacts
+    Server->>Policy: 按优先级匹配规则
+    Policy-->>Server: SpawnDecision
+    Server->>Platform: 解析平台能力
+    Platform-->>Server: SpawnPlatformOps
+    Server->>Plan: 构建父进程准备计划
+    Plan-->>Server: parent plan
+    Server->>Server: 执行 decode、pre-fork 动作
+    Server->>Server: 选择 fork 或 clone 策略
+    Server->>Child: 创建子进程
+    Child->>Plan: 构建子进程动作计划
+    Plan-->>Child: child plan
+    Child->>Platform: 执行权限和平台动作
+    Platform-->>Child: 执行结果
+    Child->>Child: 执行目标进程处理器
+    Child-->>Server: 返回结果和清理状态
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <h2>核心对象</h2>
+      <div class="grid">
+        <article class="card blue">
+          <h3>SpawnFacts</h3>
+          <p>描述请求已经具备的事实，例如应用类型、身份类型、冷启动状态、subspawn 状态和消息 flags。</p>
+          <pre>typedef struct {
+    RunMode mode;
+    SpawnKind kind;
+    SpawnIdentity identity;
+    uint32_t messageFlags;
+    bool coldRun;
+    bool subspawnCreate;
+} SpawnFacts;</pre>
+        </article>
+        <article class="card purple">
+          <h3>SpawnPolicy</h3>
+          <p>描述权限和行为决策，例如 UID/GID 来源、能力来源、SELinux 来源、环境和调度权限。</p>
+          <pre>typedef struct {
+    PolicySource uidSource;
+    PolicySource capabilitySource;
+    bool allowEnvironment;
+    bool allowScheduling;
+    bool allowXpm;
+} SpawnPolicy;</pre>
+        </article>
+        <article class="card orange">
+          <h3>SpawnAction</h3>
+          <p>描述一个可执行动作。guard 决定是否执行，execute 执行具体操作，flags 定义错误处理方式。</p>
+          <pre>typedef struct {
+    const char *name;
+    SpawnActionGuard guard;
+    SpawnActionExecute execute;
+    uint32_t flags;
+} SpawnAction;</pre>
+        </article>
+        <article class="card green">
+          <h3>SpawnPlatformOps</h3>
+          <p>描述平台能力。标准系统、小型系统和定制产品可以提供不同实现，核心流程不再直接依赖构建宏。</p>
+          <pre>typedef struct {
+    int (*setSelinux)(const SpawnExecutionContext *ctx);
+    int (*setSeccomp)(const SpawnExecutionContext *ctx);
+    int (*prepareSandbox)(const SpawnExecutionContext *ctx);
+} SpawnPlatformOps;</pre>
+        </article>
+      </div>
+    </section>
+
+    <section class="section">
+      <h2>动作计划</h2>
+      <p>当前属性设置函数可以逐步包装为动作，不要求一次性重写所有实现。</p>
+      <table>
+        <thead>
+          <tr><th>现有逻辑</th><th>目标动作</th><th>典型 guard</th><th>失败策略</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>SetXpmConfig</code></td><td><code>ACTION_SET_XPM</code></td><td><code>policy.allowXpm</code></td><td>停止当前子进程流程</td></tr>
+          <tr><td><code>SetAppUidGid</code></td><td><code>ACTION_SET_IDENTITY</code></td><td>身份策略有效</td><td>停止当前子进程流程</td></tr>
+          <tr><td><code>SetAppCapabilities</code></td><td><code>ACTION_SET_CAPABILITIES</code></td><td>能力来源可用</td><td>停止当前子进程流程</td></tr>
+          <tr><td><code>SetSchedPriority</code></td><td><code>ACTION_SET_SCHEDULER</code></td><td><code>policy.allowScheduling</code></td><td>按兼容策略记录并继续</td></tr>
+          <tr><td><code>SetAppSelinuxCon</code></td><td><code>ACTION_SET_SELINUX</code></td><td>平台提供 SELinux 能力</td><td>停止当前子进程流程</td></tr>
+          <tr><td><code>SpawnSetAppEnv</code></td><td><code>ACTION_SET_ENVIRONMENT</code></td><td><code>policy.allowEnvironment</code></td><td>跳过或返回错误</td></tr>
+          <tr><td><code>SpawnLoadSilk</code></td><td><code>ACTION_LOAD_SILK</code></td><td><code>policy.allowSilk</code></td><td>跳过</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="section">
+      <h2>扩展方式</h2>
+      <div class="steps">
+        <div class="step"><div><strong>新增应用类型</strong><span class="muted">增加 facts 分类规则和对应 policy 规则，不修改生命周期执行器。</span></div></div>
+        <div class="step"><div><strong>新增权限组合</strong><span class="muted">增加一个策略画像或策略组合，不在各个属性设置函数中增加应用类型判断。</span></div></div>
+        <div class="step"><div><strong>新增平台能力</strong><span class="muted">实现一个平台 ops，并在平台注册阶段挂载，不修改通用 action。</span></div></div>
+        <div class="step"><div><strong>新增特殊处理</strong><span class="muted">增加一个 action、guard 和注册项，使用现有的阶段错误协议。</span></div></div>
+        <div class="step"><div><strong>新增孵化模式</strong><span class="muted">增加 mode strategy，例如 fork、nweb clone 或预加载模式，保持子进程动作计划复用。</span></div></div>
+      </div>
+    </section>
+
+    <section class="section">
+      <h2>迁移步骤</h2>
+      <table>
+        <thead><tr><th>阶段</th><th>改动</th><th>兼容性策略</th></tr></thead>
+        <tbody>
+          <tr><td>第一阶段</td><td>引入 <code>SpawnFacts</code>，只替换重复分类判断。</td><td>保持现有 hook 和函数签名。</td></tr>
+          <tr><td>第二阶段</td><td>将 <code>ResolvePolicy</code> 改为基于 facts 的纯决策。</td><td>保留现有策略字段和默认行为。</td></tr>
+          <tr><td>第三阶段</td><td>将子进程属性设置包装为 action。</td><td>动作内部复用原有实现。</td></tr>
+          <tr><td>第四阶段</td><td>抽取平台 ops，收敛构建宏。</td><td>每个平台先提供兼容适配实现。</td></tr>
+          <tr><td>第五阶段</td><td>移除旧的 mode、flag 和平台条件分支。</td><td>补齐应用类型、权限和平台组合测试。</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="section">
+      <h2>设计约束</h2>
+      <div class="grid">
+        <article class="card"><h3>策略不执行动作</h3><p>策略只返回决策数据，避免策略模块依赖文件系统、进程控制和平台库。</p></article>
+        <article class="card"><h3>动作不识别应用类型</h3><p>动作通过 facts 和 policy 判断是否执行，不自行解析消息类型或 mode。</p></article>
+        <article class="card"><h3>平台能力可为空</h3><p>平台没有对应能力时使用空实现或明确的不可用结果，核心流程不依赖宏分支。</p></article>
+        <article class="card"><h3>消息重建要重新决策</h3><p>如果 parent decode hook 替换消息，必须重新构建 facts 和 policy，不能复用旧决策。</p></article>
+      </div>
+    </section>
+
+    <p class="footer">文档面向 startup_appspawn 孵化机制重构，图表使用 Mermaid 渲染。</p>
+  </main>
+  <script>
+    mermaid.initialize({ startOnLoad: true, theme: 'base', securityLevel: 'loose', themeVariables: {
+      primaryColor: '#eaf1ff', primaryTextColor: '#172033', primaryBorderColor: '#2563eb',
+      lineColor: '#64748b', secondaryColor: '#f1ebff', tertiaryColor: '#e8f8f2'
+    }});
+  </script>
+</body>
+</html>
