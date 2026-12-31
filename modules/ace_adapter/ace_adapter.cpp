@@ -14,7 +14,10 @@
  */
 
 #include <cerrno>
+#include <csignal>
+#include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <dlfcn.h>
 #include <set>
 #include <string>
@@ -365,6 +368,39 @@ APPSPAWN_STATIC void ClearEnvAndReturnSuccess(AppSpawnContent *content, AppSpawn
     APPSPAWN_CHECK_ONLY_DUMPW(len == sizeof(ret), "error %{public}d len %{public}zd", errno, len);
 }
 
+// Coupled with WAIT_FOR_HIPERF_ATTACH_TIMEOUT_MS (30000 ms) in
+// services/appmgr/src/app_mgr_service_inner.cpp: AbilityManagerService kills a
+// -w template that does not attach within 30s. The child-side self-recovery
+// timer expires slightly later so the 30s failure handling remains with
+// AbilityManagerService; if the kill does not happen, the timer still releases
+// the stopped process eventually.
+constexpr int32_t ABILITY_MANAGER_WAIT_FOR_HIPERF_TIMEOUT_SEC = 30;
+constexpr int32_t WAIT_FOR_HIPERF_RELEASE_SEC = ABILITY_MANAGER_WAIT_FOR_HIPERF_TIMEOUT_SEC + 5;
+
+APPSPAWN_STATIC void WaitForHiperfRelease(int32_t releaseSec)
+{
+    // SIGCONT resumes a stopped process even if the signal is blocked. Repeat
+    // after the deadline so an early timeout racing with SIGSTOP cannot strand it.
+    sigevent event {};
+    event.sigev_notify = SIGEV_SIGNAL;
+    event.sigev_signo = SIGCONT;
+    timer_t timer {};
+    if (timer_create(CLOCK_MONOTONIC, &event, &timer) != 0) {
+        APPSPAWN_LOGW("wait for hiperf cannot create release timer errno %{public}d", errno);
+        return;
+    }
+    const itimerspec timeout {{1, 0}, {static_cast<time_t>(releaseSec), 0}};
+    if (timer_settime(timer, 0, &timeout, nullptr) != 0) {
+        APPSPAWN_LOGW("wait for hiperf cannot set release timer errno %{public}d", errno);
+        static_cast<void>(timer_delete(timer));
+        return;
+    }
+    APPSPAWN_LOGI("wait for hiperf pid %{public}d stopped", getpid());
+    static_cast<void>(std::raise(SIGSTOP));
+    APPSPAWN_LOGI("wait for hiperf pid %{public}d released", getpid());
+    static_cast<void>(timer_delete(timer));
+}
+
 APPSPAWN_STATIC int RunChildThread(const AppSpawnMgr *content, const AppSpawningCtx *property)
 {
     std::string checkExit;
@@ -383,7 +419,13 @@ APPSPAWN_STATIC int RunChildThread(const AppSpawnMgr *content, const AppSpawning
         ClearEnvAndReturnSuccess((AppSpawnContent *)&content->content, (AppSpawnClient *)&property->client);
         OHOS::AppExecFwk::MainThread::StartChild(fdMap);
     } else {
+        const bool shouldWaitForHiperf =
+            CheckAppMsgFlagsSet(property, APP_FLAGS_WAIT_FOR_HIPERF) != 0 &&
+            CheckAppMsgFlagsSet(property, APP_FLAGS_DEBUGGABLE) != 0;
         ClearEnvAndReturnSuccess((AppSpawnContent *)&content->content, (AppSpawnClient *)&property->client);
+        if (shouldWaitForHiperf) {
+            WaitForHiperfRelease(WAIT_FOR_HIPERF_RELEASE_SEC);
+        }
         OHOS::AppExecFwk::MainThread::Start();
     }
     unsetenv(APPSPAWN_CHECK_EXIT);

@@ -51,7 +51,7 @@ bundle.json build.inner_kits 声明三个库：appspawn_client（头 `interfaces
 
 | API面 | 已知主要消费方 | 跨仓同步点（如有） |
 |---|---|---|
-| appspawn_client（孵化协议） | AbilityRuntime（AbilityManagerService孵化应用）、nwebspawn/nativespawn/cjappspawn/hybridspawn各前端客户端 | TLV协议与AppSpawnMsgType跨进程跨版本冻结（服务端由本仓5个二进制承载） |
+| appspawn_client（孵化协议） | AbilityRuntime（AbilityManagerService孵化应用）、nwebspawn/nativespawn/cjappspawn/hybridspawn各前端客户端 | TLV协议与AppSpawnMsgType跨进程跨版本冻结（服务端由本仓5个二进制承载）；`APP_FLAGS_WAIT_FOR_HIPERF`（53）需AbilityManagerService在镜像模板StartProcess时置位，并与`APP_FLAGS_DEBUGGABLE`联合判定 |
 | hnpapi | 包管理服务（bundle framework安装链）、hnp工具 | HNP包格式（hnp.json，打包方为hnpcli） |
 | appspawn_dec_util | sandbox_manager_service（包管理侧，清理DEC路径） | decPath列表与沙箱JSON内容对应 |
 | 模块引擎hook API | `modules` 下全部动态模块（ace_adapter、asan、nweb_adapter、sandbox、common、spm等）及产品自定义模块 | `modules/module_engine/stub/libappspawn.stub.json` 符号清单与 STAGE_* 枚举值（模块ABI） |
