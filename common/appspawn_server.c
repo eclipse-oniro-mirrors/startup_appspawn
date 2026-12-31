@@ -129,6 +129,9 @@ int AppSpawnChild(AppSpawnContent *content, AppSpawnClient *client)
     int ret = AppSpawnExecuteClearEnvHook(content, client);
     FinishAppspawnTrace();
     APPSPAWN_CHECK_ONLY_EXPER(ret == 0,
+#ifndef OHOS_LITE
+        DumpFailedAppspawnMsg(((AppSpawningCtx *)client)->message, ret);
+#endif
         NotifyResToParent(content, client, ret);
         AppSpawnEnvClear(content, client);
         return 0);

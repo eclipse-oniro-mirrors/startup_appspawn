@@ -43,7 +43,7 @@ bool ControlledAppCache::LoadFromJsonLocked()
     cJSON *root = GetJsonObjFromFile(CONTROLLED_APPS_JSON);
     APPSPAWN_CHECK_LOGW(root != nullptr, return false,
         "controlled: ControlledAppList.json not found, no apps controlled");
- 	APPSPAWN_CHECK_LOGW(cJSON_IsObject(root), cJSON_Delete(root); return false,
+    APPSPAWN_CHECK_LOGW(cJSON_IsObject(root), cJSON_Delete(root); return false,
         "controlled: ControlledAppList.json root is not object");
 
     std::map<std::string, std::set<std::string>> tempCache;

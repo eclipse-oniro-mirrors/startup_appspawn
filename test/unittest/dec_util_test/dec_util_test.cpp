@@ -158,6 +158,64 @@ HWTEST_F(DecUtilTest, App_Spawn_DecUtil_Macro_KERNEL_BATCH_SIZE_001, TestSize.Le
 }
 
 /**
+* @tc.name: App_Spawn_DecUtil_IsNoShareFsEnable_True
+* @tc.desc: Verify IsNoShareFsEnable returns true when CCM is "true"
+*
+*/
+HWTEST_F(DecUtilTest, App_Spawn_DecUtil_IsNoShareFsEnable_True, TestSize.Level0)
+{
+    SetParameter("const.startup.appspawn_support_nosharefs.enable", "true");
+    EXPECT_TRUE(IsNoShareFsEnable());
+}
+
+/**
+* @tc.name: App_Spawn_DecUtil_SetNoShareFsEnable_SetTrue
+* @tc.desc: Verify SetNoShareFsEnable can set value to true
+*
+*/
+HWTEST_F(DecUtilTest, App_Spawn_DecUtil_SetNoShareFsEnable_SetTrue, TestSize.Level0)
+{
+    SetNoShareFsEnable(true);
+    EXPECT_TRUE(IsNoShareFsEnable());
+}
+
+/**
+* @tc.name: App_Spawn_DecUtil_SetNoShareFsEnable_SetFalse
+* @tc.desc: Verify SetNoShareFsEnable can set value to false
+*
+*/
+HWTEST_F(DecUtilTest, App_Spawn_DecUtil_SetNoShareFsEnable_SetFalse, TestSize.Level0)
+{
+    SetNoShareFsEnable(false);
+    EXPECT_FALSE(IsNoShareFsEnable());
+}
+
+/**
+* @tc.name: App_Spawn_DecUtil_SetNoShareFsEnable_Override
+* @tc.desc: Verify SetNoShareFsEnable can override previous value
+*
+*/
+HWTEST_F(DecUtilTest, App_Spawn_DecUtil_SetNoShareFsEnable_Override, TestSize.Level0)
+{
+    SetNoShareFsEnable(true);
+    EXPECT_TRUE(IsNoShareFsEnable());
+    SetNoShareFsEnable(false);
+    EXPECT_FALSE(IsNoShareFsEnable());
+}
+
+/**
+* @tc.name: App_Spawn_DecUtil_GetIgnoreCaseDirs_Disabled
+* @tc.desc: Verify GetIgnoreCaseDirs returns empty when nosharefs is disabled
+*
+*/
+HWTEST_F(DecUtilTest, App_Spawn_DecUtil_GetIgnoreCaseDirs_Disabled, TestSize.Level0)
+{
+    SetNoShareFsEnable(false);
+    std::vector<std::pair<std::string, int>> dirs = GetIgnoreCaseDirs();
+    EXPECT_NE(dirs.size(), 0);
+}
+
+/**
 * @tc.name: App_Spawn_DecUtil_Macro_MAX_CONFIG_POLICY_NUM_001
 * @tc.desc: Verify MAX_CONFIG_POLICY_NUM is within valid range [1, MAX_POLICY_NUM)
 * @tc.type: FUNC

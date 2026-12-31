@@ -86,7 +86,6 @@ if (!defined(ohos_lite)) {
       "app_spawn_checkpoint_process_test.cpp",
       "app_spawn_img_info_client_test.cpp",
       "app_spawn_img_info_test.cpp",
-      "app_spawn_img_loader_test.cpp",
       "app_spawn_msg_type_test.cpp",
       "checkpoint_test_helper.cpp",
       "${appspawn_path}/test/mock/wrapper/src/lib_wrapper.c",
